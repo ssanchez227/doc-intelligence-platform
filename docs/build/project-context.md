@@ -22,7 +22,7 @@ A permission-aware document intelligence platform on Azure: classic document man
 
 ## Current status
 
-M0 Foundation is closed (2026-11-28); see `docs/build/session-logs/M0-session-log.md`. dev runs in Central US: web, API and worker deployed by CI/CD from main through OIDC, Entra sign-in with test users and groups (`infra/identity`), telemetry in Application Insights. Left from M0: the budget alert test (dev budget at $1 until the alert email is seen, so any dev apply needs `-var budget_amount=1`). Next: M1 Content lifecycle.
+M0 Foundation is closed (2026-11-28); see `docs/build/session-logs/M0-session-log.md`. dev runs in Central US: web, API and worker deployed by CI/CD from main through OIDC, Entra sign-in with test users and groups (`infra/identity`), telemetry in Application Insights. Left from M0: the budget alert test (dev budget at $1 until the alert email is seen, so any dev apply needs `-var budget_amount=1`). M1 Content lifecycle is closed (2026-11-29); see `docs/build/session-logs/M1-session-log.md`. Documents check in and out with optimistic concurrency, versions, history, restore, PDF and retire, with audit events, on Azure SQL and Blob in dev. Left from M1: the signed-in check of the screens on dev, and the lock wording in the live plan doc and issues UC-02, 03, 04 and 29. Next: M2 Access and reading.
 
 ## Open decisions
 

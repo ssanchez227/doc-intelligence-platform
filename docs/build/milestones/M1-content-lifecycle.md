@@ -31,9 +31,9 @@ Lifecycle diagram, check out and check in flow, data model; wireframes Library, 
 
 ## Done checklist
 
-- [ ] Each scenario above has a passing automated test, including a second user's out-of-date check-in refused and told who checked in since
-- [ ] Version numbers follow the minor and major rule, tested
-- [ ] Restore creates a new version and never rewrites history
-- [ ] The React screens for library, detail and upload work end to end in dev
-- [ ] Audit events exist for check-in, check-out, cancel, restore and archive
-- [ ] Session log written and the index updated
+- [x] Each scenario above has a passing automated test, including a second user's out-of-date check-in refused and told who checked in since
+- [x] Version numbers follow the minor and major rule, tested
+- [x] Restore creates a new version and never rewrites history
+- [ ] The React screens for library, detail and upload work end to end in dev (deployed and tested in CI; the signed-in check on dev was skipped at close, see the M1 session log)
+- [x] Audit events exist for check-in, check-out, cancel, restore and archive
+- [x] Session log written and the index updated

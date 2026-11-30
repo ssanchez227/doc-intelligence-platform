@@ -102,6 +102,8 @@ The subscription is a Free Trial with a spending limit: $200 of credit for 30 da
 - Retiring is for administrators. A retired document leaves the library (shown with `?retired=true`), keeps its versions, PDF and audit trail readable, and refuses checkouts, check-ins, restores and publishing until it is reversed.
 - Files are always served as downloads (`Content-Disposition: attachment`, `nosniff`) so an uploaded HTML file can never run on the API's origin; the web app must not render HTML, XML or JSON files inline either.
 - UC-07 uses a small built-in PDF writer with the standard PDF fonts (Courier, Helvetica-Bold) instead of PDFsharp/MigraDoc (supersedes that part of the UC-07 line above). PDFsharp 6 on Linux needs font files supplied to it, and the container has none; the standard fonts need no embedding. Limits: Latin-1 only (other characters print as "?"), simple Markdown (headings, lists, code blocks, paragraphs). Each rendition gets a unique blob name, so a retried conversion never collides with a partial one.
+- The API's managed identity has `db_datareader`, `db_datawriter` and `db_ddladmin` in its database (`scripts/dev/grant-api-database-access.sql`), so it can apply the EF migrations at startup. Revisit before M8, when migrations could move to a separate job with its own identity.
+- M1 closed (2026-11-29) without the signed-in check of the screens on dev; the user chose to skip it. Automated tests and the dev deploy checks stand as evidence; the signed-in run and demo clip are left over in the M1 session log.
 
 ## Open
 
@@ -126,3 +128,4 @@ The subscription is a Free Trial with a spending limit: $200 of credit for 30 da
 - 2026-11-28: M0 closed; reviewed for completeness against the M0 session log. No new decisions.
 - 2026-11-27: M1 decisions logged; the edit lock question closed in favour of optimistic concurrency, and UC-02, UC-03, UC-04 and UC-29 rewritten to match.
 - 2026-11-28: M1 decisions made while building steps 1 to 5 (group keys, owner and draft visibility, 404 for no access, restore, retire, downloads only, built-in PDF writer).
+- 2026-11-29: M1 closed; API database roles and the skipped dev check logged.
