@@ -100,6 +100,14 @@ public sealed class ContentClient(ApiFactory factory, TestUser user)
     public Task<HttpResponseMessage> Unretire(Guid id) => _http.PostAsJsonAsync($"/api/documents/{id}/unretire", new { });
     public async Task<DocumentDetail> UnretireOk(Guid id) => await Read<DocumentDetail>(await Unretire(id));
 
+    public Task<HttpResponseMessage> Permissions(Guid id) => _http.GetAsync($"/api/documents/{id}/permissions");
+    public async Task<PermissionsDto> PermissionsOk(Guid id) => await Read<PermissionsDto>(await Permissions(id));
+
+    public Task<HttpResponseMessage> SetPermissions(Guid id, params string[] groups) =>
+        _http.PutAsJsonAsync($"/api/documents/{id}/permissions", new { groups });
+    public async Task<PermissionsDto> SetPermissionsOk(Guid id, params string[] groups) =>
+        await Read<PermissionsDto>(await SetPermissions(id, groups));
+
     public Task<HttpResponseMessage> GetPath(string path) => _http.GetAsync(path);
     public Task<HttpResponseMessage> PostPath(string path, HttpContent? body = null) => _http.PostAsync(path, body);
 

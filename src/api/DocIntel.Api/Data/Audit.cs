@@ -24,6 +24,7 @@ public static class Audit
         public const string DocumentRetired = "document.retired";
         public const string DocumentUnretired = "document.unretired";
         public const string AccessDenied = "access.denied";
+        public const string PermissionsChanged = "document.permissions_changed";
     }
 
     public static readonly CurrentUser System = new("system", "System", new HashSet<string>());
