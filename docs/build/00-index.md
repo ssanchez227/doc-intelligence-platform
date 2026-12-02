@@ -4,7 +4,7 @@ The single starting page for every build chat. Read this, then the brief for you
 
 **Master spec:** the plan doc, "Showcase Project Plan: Permission-Aware Document Intelligence Platform". A text copy lives in this repo at `docs/plan.md` (the seven diagrams appear there only as placeholders). The live version, with diagrams, is at https://claude.ai/artifact/LGQ3wknML3PsYD77h7YkRk. It holds the scenarios (UC-01 to UC-46), the six workflow and data diagrams, the architecture and the stack. Change it only when a decision changes.
 
-**Wireframes:** https://claude.ai/artifact/TkVVMhkyMTnuyYvGQzzsBy (six screens so far).
+**Wireframes:** https://claude.ai/artifact/TkVVMhkyMTnuyYvGQzzsBy (seven screens so far).
 
 **Rule:** the whole scope stays. If time runs long, the schedule stretches; scenarios are not cut. Priority labels (Must, Should, Could) only decide the order inside a milestone.
 
@@ -14,7 +14,7 @@ The single starting page for every build chat. Read this, then the brief for you
 |---|---|---|---|
 | M0 Foundation | Repo, Terraform, CI/CD, sign-in, board, CLAUDE.md | none (enabler) | Done except the budget alert test (2026-11-28), see the M0 session log |
 | M1 Content lifecycle | Check in and out, versions, history, restore, PDF, archive | UC-01 to UC-08 | Done except the signed-in check of the screens on dev (2026-11-29), see the M1 session log |
-| M2 Access and reading | Permissions, denied access, reading checkout | UC-15, 16, 17, 19 (UC-18 dropped) | Not started |
+| M2 Access and reading | Permissions, denied access, reading checkout | UC-15, 16, 17, 19 (UC-18 dropped) | In progress (step 0 done 2026-12-01) |
 | M3 Ingestion and search | Pipeline, index, keyword search, failures | UC-20, UC-28, index check for UC-15 | Not started |
 | M4 Questions and citations | Q&A, leak tests, evaluation, feedback | UC-21 to UC-26, UC-41 | Not started |
 | M5 Review and approval | Workflow, send back or advance, publish | UC-09 to UC-14 | Not started |

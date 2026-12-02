@@ -23,12 +23,12 @@ UC-18 (expire a reading lease) was dropped.
 
 ## Design references
 
-Data model (Permission, Lease); wireframes Document detail (Permissions tab, still to draw).
+Data model (Permission, Lease); wireframes Document detail and screen 7, Permissions and reading checkout (drawn 2026-12-01).
 
 ## Done checklist
 
 - [ ] UC-15, UC-16, UC-17 and UC-19 each have passing tests, including the negative cases
 - [ ] A leak test proves a denied user learns nothing about a document, including its title
-- [ ] The permission-change and re-index diagram is in the plan doc
+- [x] The permission-change and re-index diagram is in the plan doc
 - [ ] A permission-change event is emitted for M3 to consume
 - [ ] Session log written and the index updated

@@ -105,6 +105,16 @@ The subscription is a Free Trial with a spending limit: $200 of credit for 30 da
 - The API's managed identity has `db_datareader`, `db_datawriter` and `db_ddladmin` in its database (`scripts/dev/grant-api-database-access.sql`), so it can apply the EF migrations at startup. Revisit before M8, when migrations could move to a separate job with its own identity.
 - M1 closed (2026-11-29) without the signed-in check of the screens on dev; the user chose to skip it. Automated tests and the dev deploy checks stand as evidence; the signed-in run and demo clip are left over in the M1 session log.
 
+**M2 decisions (2026-12-01)**
+- A document's permissions are the list of groups (group keys) that may read it. The owner and administrators can always read it. Editing stays role-based (Contributors); there are no per-document edit permissions. An empty list is allowed and means only the owner and administrators can read it.
+- Only the owner or an administrator can change a document's groups (UC-15). Saving replaces the whole list; unknown group keys are refused. Anyone who cannot read the document gets the same 404 as for a missing one; a reader who is neither owner nor administrator gets 403.
+- A permission change is saved together with its audit event (`document.permissions_changed`, groups before and after) and a row in an index outbox table in Azure SQL, in one transaction. M3's worker reads the outbox and updates the allowed groups on every chunk. Chosen over sending to Service Bus now: nothing consumes the queue before M3, and the outbox makes "no change without its event" testable.
+- Denied access (UC-16): every document endpoint checks read access before anything else, so a caller who cannot read a document never sees a 403, a 409 or a validation message that would reveal it exists. The response is byte-for-byte the same as for an ID that does not exist. Each denied or not-found request writes an `access.denied` audit event: with the document ID when the document exists, and with the requested ID in the details when it does not (so probing shows up too).
+- Group overage: a token for a user in too many groups carries no group list (`_claim_names` / `hasgroups`). Such a user is treated as in no groups (fail closed) and a warning is logged. Closes the overage item from the Entra sign-in decisions.
+- Reading checkout (UC-17, UC-19) is its own table, `ReadingCheckout`, not a new kind of edit checkout: it pins the published version, has no expiry, blocks nobody, and carries the return time and optional feedback (up to 2,000 characters). One open reading checkout per user per document. It needs a published version and a document that is not retired; anyone who can read the document may take one. The reader sees their own; the owner and administrators see all of them with feedback. Audit actions `reading.checked_out` and `reading.returned`.
+- A reading checkout stays open when its holder loses access; the holder then gets the 404 like any other denied caller, and the owner still sees it.
+- A reader sees their reading checkout on Document detail and as a marker in the Library; there is no separate "my reading" page.
+
 ## Open
 
 | Question | Needed by | Notes |
@@ -129,3 +139,4 @@ The subscription is a Free Trial with a spending limit: $200 of credit for 30 da
 - 2026-11-27: M1 decisions logged; the edit lock question closed in favour of optimistic concurrency, and UC-02, UC-03, UC-04 and UC-29 rewritten to match.
 - 2026-11-28: M1 decisions made while building steps 1 to 5 (group keys, owner and draft visibility, 404 for no access, restore, retire, downloads only, built-in PDF writer).
 - 2026-11-29: M1 closed; API database roles and the skipped dev check logged.
+- 2026-12-01: M2 decisions logged (who sets permissions, index outbox, denied access, group overage, reading checkout).
