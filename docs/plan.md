@@ -29,7 +29,7 @@ Forty-five scenarios in six groups, starting from your list: 16 Must, 17 Should 
 | UC-01 | Contributor | Check in a new document | Version 0.1 assigned as a draft; category and metadata captured; file stored (any non-proprietary format); text extracted and indexed; default permissions applied from the category; the author assigns the reviewers and the review starts automatically | Must |
 | UC-02 | Contributor | Check out a document to edit | Checkout recorded with its owner, time and starting version and shown to others; nobody is blocked; a check-in based on an out-of-date version is refused and told who checked in since (optimistic concurrency); others can still read the published version | Must |
 | UC-03 | Contributor | Check in a new version | Next minor version number (such as 0.2) assigned as a draft and the review starts automatically; the published version stays visible until the new one is approved | Must |
-| UC-04 | Contributor | Cancel a checkout | Lock released; no new version created; recorded in the audit trail | Should |
+| UC-04 | Contributor | Cancel a checkout | Checkout closed; no new version created; recorded in the audit trail | Should |
 | UC-05 | Reader | View version history and open an older version | Every version listed with author, date and status; older versions open if the reader has access | Must |
 | UC-06 | Contributor | Restore an older version | Old content becomes a new version; history is never rewritten | Could |
 | UC-07 | System | Convert a published document to PDF | PDF stored and linked to that version; a failed conversion does not block publishing | Could |
@@ -118,7 +118,7 @@ Your answers to the seven open questions, and how they changed the scenarios abo
 
 ## Workflow and data diagrams
 
-Six diagrams cover the flows complicated enough to need one: the document lifecycle, check out and edit, review and approval, ingestion, permission-aware questions, and the data model. Simple scenarios stay as Given/When/Then. Because the open questions above are still unanswered, the diagrams assume the following, and will be redrawn when you answer:
+Seven diagrams cover the flows complicated enough to need one: the document lifecycle, check out and edit, review and approval, ingestion, permission-aware questions, permission change and re-index, and the data model. Simple scenarios stay as Given/When/Then. Because the open questions above are still unanswered, the diagrams assume the following, and will be redrawn when you answer:
 
 - Checking in creates a draft, and the author submits it for review (UC-09).
 - After feedback the author checks in a new draft version, and the workflow restarts at the first reviewer.
@@ -134,7 +134,7 @@ A new version only becomes Published when its last reviewer approves; at that mo
 
 &#91;embedded content: check out, edit and check in · 2 decisions\]
 
-Checking out records who is editing and from which version; it does not lock. A check-in based on an out-of-date version is refused, so a second person is told who checked in since instead of overwriting their work. (Changed in M1 from an exclusive lock; the live diagram still shows the lock.)
+Checking out records who is editing and from which version; it does not lock. A check-in based on an out-of-date version is refused, so a second person is told who checked in since instead of overwriting their work. (Changed in M1 from an exclusive lock.)
 
 ### Review and approval
 
@@ -153,6 +153,36 @@ The worker runs outside the request, so a slow or failed extraction never blocks
 &#91;embedded content: permission-aware question · 6 steps, 2 permission checks\]
 
 The filter in the index is fast but denormalized, so SQL, the source of truth for permissions, re-verifies every hit before any text reaches the model.
+
+### Permission change and re-index
+
+```mermaid
+sequenceDiagram
+    actor Owner as Owner or administrator
+    participant API
+    participant SQL as Azure SQL
+    participant Worker as Ingestion worker (M3)
+    participant Index as AI Search index
+
+    Owner->>API: Save the document's groups (UC-15)
+    API->>SQL: Can the caller read it? Owner or administrator?
+    alt Cannot read
+        API-->>Owner: 404, same as a missing document; access.denied audited
+    else Reads but is not owner or administrator
+        API-->>Owner: 403
+    else Allowed
+        API->>SQL: One transaction: replace the groups, audit permissions_changed, add an outbox row
+        API-->>Owner: The new groups
+    end
+    loop Until the outbox row is done
+        Worker->>SQL: Read pending outbox rows and the document's current groups
+        Worker->>Index: Set the allowed groups on every chunk of the document
+        Worker->>SQL: Mark the row done (left pending on failure, retried)
+    end
+    Note over SQL,Index: Until the worker catches up the index is stale, so every hit is re-verified against SQL before any text reaches the model (UC-23)
+```
+
+SQL changes first and is always right; the index copy follows through the outbox. The worker reads the groups as they are when it runs, not as they were in the event, so two quick changes cannot leave the older one in the index. A test in M3 checks that every chunk's allowed groups match SQL after a change.
 
 ### Data model
 
