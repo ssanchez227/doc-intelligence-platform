@@ -49,8 +49,8 @@ public sealed class Document
     public List<Checkout> Checkouts { get; set; } = [];
 }
 
-// A group allowed to read the document. Copied from the category at check-in;
-// M2 adds editing permissions on top.
+// A group allowed to read the document: copied from the category at check-in, then
+// set by the owner or an administrator (UC-15). Editing stays role-based.
 public sealed class DocumentGroup
 {
     public Guid DocumentId { get; set; }
@@ -134,6 +134,25 @@ public sealed class ReviewerAssignment
     public int Order { get; set; }
     public required string ReviewerOid { get; set; }
     public string? ReviewerName { get; set; }
+}
+
+// A change the search index has to catch up with. Written in the same transaction
+// as the change itself; M3's worker reads pending rows, applies the document's
+// current state to every chunk and marks the row processed. Rows are never deleted.
+public sealed class IndexOutboxEntry
+{
+    public static class Reasons
+    {
+        public const string PermissionsChanged = "permissions_changed";
+    }
+
+    public long Id { get; set; }
+    public Guid DocumentId { get; set; }
+    public required string Reason { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? ProcessedAt { get; set; }
+    public int Attempts { get; set; }
+    public string? LastError { get; set; }
 }
 
 public sealed class AuditEvent

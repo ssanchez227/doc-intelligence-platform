@@ -16,6 +16,7 @@ public sealed class DocIntelDb(DbContextOptions<DocIntelDb> options) : DbContext
     public DbSet<Checkout> Checkouts => Set<Checkout>();
     public DbSet<ReviewerAssignment> ReviewerAssignments => Set<ReviewerAssignment>();
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
+    public DbSet<IndexOutboxEntry> IndexOutbox => Set<IndexOutboxEntry>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder conventions)
     {
@@ -106,6 +107,16 @@ public sealed class DocIntelDb(DbContextOptions<DocIntelDb> options) : DbContext
             e.Property(a => a.ActorName).HasMaxLength(200);
             e.Property(a => a.Action).HasMaxLength(64);
             e.HasIndex(a => new { a.DocumentId, a.At });
+        });
+
+        model.Entity<IndexOutboxEntry>(e =>
+        {
+            e.ToTable("IndexOutbox");
+            e.Property(o => o.Reason).HasMaxLength(32);
+            e.Property(o => o.LastError).HasMaxLength(2000);
+            // The worker's query: pending rows, oldest first.
+            e.HasIndex(o => new { o.ProcessedAt, o.Id });
+            e.HasOne<Document>().WithMany().HasForeignKey(o => o.DocumentId).OnDelete(DeleteBehavior.Restrict);
         });
 
         Seed.Categories(model);

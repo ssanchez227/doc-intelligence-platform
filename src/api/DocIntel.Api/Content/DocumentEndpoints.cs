@@ -74,6 +74,12 @@ public static class DocumentEndpoints
         docs.MapPost("/{id:guid}/unretire", (Guid id, ReasonBody? body, CurrentUser user, DocumentService service, CancellationToken ct) =>
             service.SetRetiredAsync(user, id, retire: false, body?.Reason, ct));
 
+        // UC-15
+        docs.MapGet("/{id:guid}/permissions", (Guid id, CurrentUser user, DocumentService service, CancellationToken ct) =>
+            service.GetPermissionsAsync(user, id, ct));
+        docs.MapPut("/{id:guid}/permissions", (Guid id, PermissionsBody? body, CurrentUser user, DocumentService service, CancellationToken ct) =>
+            service.SetPermissionsAsync(user, id, body?.Groups, ct));
+
         // Publishing before M5: Administrators only, and only where configuration
         // turns it on (dev). M5 replaces it with the review's final approval.
         if (app.Configuration.GetValue<bool>("Features:DevPublish"))
@@ -104,6 +110,8 @@ public static class DocumentEndpoints
     }
 
     public sealed record ReasonBody(string? Reason);
+
+    public sealed record PermissionsBody(List<string>? Groups);
 
     public sealed class NewVersionForm
     {

@@ -30,7 +30,7 @@ public class DeniedAccessTests(ApiFactory factory) : IClassFixture<ApiFactory>
     public static TheoryData<string> Endpoints =>
     [
         "get detail", "get history", "open version", "open pdf", "check out", "cancel checkout",
-        "check in", "restore", "retire", "unretire", "publish",
+        "check in", "restore", "retire", "unretire", "publish", "get permissions", "set permissions",
     ];
 
     private static Task<HttpResponseMessage> Call(HttpClient http, string endpoint, Guid doc, Guid version) => endpoint switch
@@ -49,6 +49,8 @@ public class DeniedAccessTests(ApiFactory factory) : IClassFixture<ApiFactory>
         "retire" => http.PostAsJsonAsync($"/api/documents/{doc}/retire", new { reason = "test" }),
         "unretire" => http.PostAsJsonAsync($"/api/documents/{doc}/unretire", new { }),
         "publish" => http.PostAsync($"/api/documents/{doc}/versions/{version}/publish", null),
+        "get permissions" => http.GetAsync($"/api/documents/{doc}/permissions"),
+        "set permissions" => http.PutAsJsonAsync($"/api/documents/{doc}/permissions", new { groups = new[] { "readers" } }),
         _ => throw new ArgumentOutOfRangeException(nameof(endpoint)),
     };
 
@@ -82,6 +84,8 @@ public class DeniedAccessTests(ApiFactory factory) : IClassFixture<ApiFactory>
         // Nothing changed because of the attempt.
         Assert.Equal(["0.1", "1.0"], await factory.VersionNumbers(doc));
         Assert.False(await factory.WithDb(db => db.Documents.Where(d => d.Id == doc).Select(d => d.IsRetired).SingleAsync()));
+        Assert.Equal(["finance"], await factory.WithDb(db => db.DocumentGroups.Where(g => g.DocumentId == doc).Select(g => g.GroupKey).ToListAsync()));
+        Assert.False(await factory.WithDb(db => db.IndexOutbox.AnyAsync(o => o.DocumentId == doc)));
     }
 
     [Fact]
