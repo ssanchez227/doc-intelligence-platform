@@ -23,6 +23,7 @@ public static class Audit
         public const string PdfFailed = "version.pdf_failed";
         public const string DocumentRetired = "document.retired";
         public const string DocumentUnretired = "document.unretired";
+        public const string AccessDenied = "access.denied";
     }
 
     public static readonly CurrentUser System = new("system", "System", new HashSet<string>());

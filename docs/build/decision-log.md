@@ -114,6 +114,7 @@ The subscription is a Free Trial with a spending limit: $200 of credit for 30 da
 - Reading checkout (UC-17, UC-19) is its own table, `ReadingCheckout`, not a new kind of edit checkout: it pins the published version, has no expiry, blocks nobody, and carries the return time and optional feedback (up to 2,000 characters). One open reading checkout per user per document. It needs a published version and a document that is not retired; anyone who can read the document may take one. The reader sees their own; the owner and administrators see all of them with feedback. Audit actions `reading.checked_out` and `reading.returned`.
 - A reading checkout stays open when its holder loses access; the holder then gets the 404 like any other denied caller, and the owner still sees it.
 - A reader sees their reading checkout on Document detail and as a marker in the Library; there is no separate "my reading" page.
+- A reader in a document's groups gets the same 404 for a document that has never been published, since they could not open any version of it (the library already hid it; the detail page showed its title). Owners, contributors in its groups and administrators still see it. A version a reader may not open (a draft) answers like a missing version and is audited as `access.denied` with reason `version_not_found`.
 
 ## Open
 

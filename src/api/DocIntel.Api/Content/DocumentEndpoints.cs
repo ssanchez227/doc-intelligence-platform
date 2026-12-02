@@ -81,6 +81,8 @@ public static class DocumentEndpoints
             docs.MapPost("/{id:guid}/versions/{versionId:guid}/publish", async (Guid id, Guid versionId,
                 CurrentUser user, DocumentService service, PdfQueue pdfQueue, CancellationToken ct) =>
             {
+                // Read access first, like every document endpoint (UC-16).
+                await service.LoadReadableAsync(user, id, ct);
                 if (!user.IsAdministrator) throw ContentException.Forbidden("Only administrators can publish before reviews exist.");
                 var published = await service.PublishAsync(user, id, versionId, ct);
                 pdfQueue.Enqueue(published.Id);

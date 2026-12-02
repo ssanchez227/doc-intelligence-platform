@@ -134,7 +134,9 @@ public class CheckInOutTests(ApiFactory factory) : IClassFixture<ApiFactory>
     [Fact]
     public async Task UC02_a_reader_cannot_check_out()
     {
+        // Published, so the reader can read it (an unpublished one answers 404, UC-16).
         var doc = await Contributor.CheckInNewOk();
+        await new ContentClient(factory, TestUsers.Admin).PublishLatestOk(doc.Id);
 
         Assert.Equal(HttpStatusCode.Forbidden, (await Reader.CheckOut(doc.Id)).StatusCode);
     }
