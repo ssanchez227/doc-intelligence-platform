@@ -26,7 +26,10 @@ public sealed record CurrentUser(string Oid, string Name, IReadOnlySet<string> G
     public bool IsAdministrator => GroupKeys.Contains(Auth.GroupKeys.Administrators);
     public bool IsContributor => GroupKeys.Contains(Auth.GroupKeys.Contributors);
 
-    // M1 read rule: one of the document's groups, or an administrator.
+    // True when the token could not list the user's groups (group overage).
+    public bool GroupsOverage { get; init; }
+
+    // One of the document's groups, or an administrator.
     public bool CanRead(IEnumerable<string> documentGroups) =>
         IsAdministrator || documentGroups.Any(GroupKeys.Contains);
 
@@ -34,6 +37,14 @@ public sealed record CurrentUser(string Oid, string Name, IReadOnlySet<string> G
     {
         var oid = principal.FindFirstValue("oid") ?? throw new InvalidOperationException("Token has no oid claim.");
         var name = principal.FindFirstValue("name") ?? principal.FindFirstValue("preferred_username") ?? oid;
+
+        // A user in too many groups gets a token without the group list: a pointer in
+        // "_claim_names" (or "hasgroups") instead. Fail closed: treat them as in no
+        // groups rather than guessing (decision log, M2).
+        var overage = principal.HasClaim(c => c.Type == "hasgroups")
+            || (principal.FindFirstValue("_claim_names")?.Contains("\"groups\"", StringComparison.Ordinal) ?? false);
+        if (overage) return new CurrentUser(oid, name, new HashSet<string>()) { GroupsOverage = true };
+
         var tokenGroups = principal.FindAll("groups").Select(c => c.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var keys = map.Where(kv => tokenGroups.Contains(kv.Value)).Select(kv => kv.Key.ToLowerInvariant()).ToHashSet();
         return new CurrentUser(oid, name, keys);

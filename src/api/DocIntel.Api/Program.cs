@@ -51,8 +51,16 @@ builder.Services.AddDocIntelData(builder.Configuration);
 // RequireAuthorization.
 builder.Services.AddSingleton(builder.Configuration.GetSection("Groups").Get<GroupMap>() ?? new GroupMap());
 builder.Services.AddHttpContextAccessor();
-builder.Services.AddScoped(sp => CurrentUser.From(
-    sp.GetRequiredService<IHttpContextAccessor>().HttpContext!.User, sp.GetRequiredService<GroupMap>()));
+builder.Services.AddScoped(sp =>
+{
+    var user = CurrentUser.From(sp.GetRequiredService<IHttpContextAccessor>().HttpContext!.User, sp.GetRequiredService<GroupMap>());
+    if (user.GroupsOverage)
+    {
+        sp.GetRequiredService<ILogger<CurrentUser>>().LogWarning(
+            "The token for {Oid} does not list its groups (group overage); treating the user as in no groups.", user.Oid);
+    }
+    return user;
+});
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<DocumentService>();
 builder.Services.AddSingleton(new ContentFeatures(builder.Configuration.GetValue<bool>("Features:DevPublish")));

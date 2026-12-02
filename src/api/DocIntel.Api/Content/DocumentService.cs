@@ -194,7 +194,10 @@ public sealed class DocumentService(DocIntelDb db, IFileStore files, TimeProvide
     {
         await LoadReadableAsync(user, id, ct);
         var version = await db.Versions.SingleOrDefaultAsync(v => v.Id == versionId && v.DocumentId == id, ct);
-        if (version is null || !CanSeeVersion(user, version)) throw ContentException.NotFound();
+        if (version is null || !CanSeeVersion(user, version))
+        {
+            throw await DeniedAsync(user, id, documentExists: true, versionId, "version_not_found", ct);
+        }
         if (pdf && version.PdfStatus != PdfStatus.Done)
         {
             throw ContentException.Conflict(new { error = "This version has no PDF.", pdf = version.PdfStatus.ToString() });
@@ -272,7 +275,10 @@ public sealed class DocumentService(DocIntelDb db, IFileStore files, TimeProvide
         var doc = await LoadEditableAsync(user, id, ct);
         var versions = await db.Versions.Where(v => v.DocumentId == id).ToListAsync(ct);
         var old = versions.SingleOrDefault(v => v.Id == versionId);
-        if (old is null || !CanSeeVersion(user, old)) throw ContentException.NotFound();
+        if (old is null || !CanSeeVersion(user, old))
+        {
+            throw await DeniedAsync(user, id, documentExists: true, versionId, "version_not_found", ct);
+        }
         var latest = versions.OrderByDescending(v => v.Major).ThenByDescending(v => v.Minor).First();
         if (old.Id == latest.Id) throw ContentException.Conflict(new { error = $"Version {old.Number} is already the latest." });
 
@@ -306,8 +312,8 @@ public sealed class DocumentService(DocIntelDb db, IFileStore files, TimeProvide
     // and an administrator can reverse it. Nothing is deleted.
     public async Task<DocumentDetail> SetRetiredAsync(CurrentUser user, Guid id, bool retire, string? reason, CancellationToken ct)
     {
-        if (!user.IsAdministrator) throw ContentException.Forbidden("Only administrators can retire documents.");
         var doc = await LoadReadableAsync(user, id, ct);
+        if (!user.IsAdministrator) throw ContentException.Forbidden("Only administrators can retire documents.");
         if (doc.IsRetired == retire)
         {
             throw ContentException.Conflict(new { error = retire ? "The document is already retired." : "The document is not retired." });
@@ -447,18 +453,36 @@ public sealed class DocumentService(DocIntelDb db, IFileStore files, TimeProvide
         }
     }
 
+    // Every document endpoint starts here, before any role or state check, so a
+    // caller who cannot read the document never learns it exists (UC-16).
     internal async Task<Document> LoadReadableAsync(CurrentUser user, Guid id, CancellationToken ct)
     {
         var doc = await db.Documents.Include(d => d.Groups).Include(d => d.Category).SingleOrDefaultAsync(d => d.Id == id, ct);
-        // Not found and not allowed look the same, so nothing is revealed (M2 adds
-        // the denied-access experience, UC-16).
-        // The owner can always read their own document, even in a category whose
-        // groups they are not in.
-        if (doc is null || (doc.OwnerOid != user.Oid && !user.CanRead(doc.Groups.Select(g => g.GroupKey))))
-        {
-            throw ContentException.NotFound();
-        }
+        if (doc is null) throw await DeniedAsync(user, id, documentExists: false, null, "not_found", ct);
+        if (!CanReadDocument(user, doc)) throw await DeniedAsync(user, id, documentExists: true, null, "no_access", ct);
         return doc;
+    }
+
+    // The owner and administrators can always read a document. Others need one of
+    // its groups, and readers (who see no drafts) need a published version: a
+    // document they could not open any version of does not exist for them.
+    private static bool CanReadDocument(CurrentUser user, Document doc) =>
+        doc.OwnerOid == user.Oid
+        || user.IsAdministrator
+        || (user.CanRead(doc.Groups.Select(g => g.GroupKey)) && (doc.PublishedVersionId is not null || user.IsContributor));
+
+    // Denied and missing answer with the same 404 and the same body (UC-16). Either
+    // way the attempt is audited: with the document when it exists, and with the
+    // requested ID in the details when it does not, so probing shows up too.
+    private async Task<ContentException> DeniedAsync(CurrentUser user, Guid requestedId, bool documentExists,
+        Guid? requestedVersionId, string reason, CancellationToken ct)
+    {
+        // Called before anything is changed; clearing makes sure only the event is saved.
+        db.ChangeTracker.Clear();
+        db.Record(user, Audit.Actions.AccessDenied, documentExists ? requestedId : null, null,
+            new { reason, documentId = documentExists ? (Guid?)null : requestedId, versionId = requestedVersionId }, clock);
+        await db.SaveChangesAsync(ct);
+        return ContentException.NotFound();
     }
 
     private async Task<Document> LoadEditableAsync(CurrentUser user, Guid id, CancellationToken ct)
