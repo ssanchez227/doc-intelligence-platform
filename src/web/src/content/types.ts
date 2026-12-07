@@ -38,7 +38,26 @@ export type DocumentDetail = {
   canAdminister: boolean
   canPublish: boolean
   groups: string[]
+  canChangePermissions: boolean
+  myReading: ReadingCheckout | null
+  canCheckOutForReading: boolean
 }
+
+// UC-15: who can read a document, the groups it can be shared with, and whether the caller may change them.
+export type Permissions = { groups: string[]; assignable: string[]; canChange: boolean }
+
+// UC-17 and UC-19.
+export type ReadingCheckout = {
+  id: string
+  readerName: string
+  versionNumber: string
+  takenAt: string
+  returnedAt: string | null
+  feedback: string | null
+  isMine: boolean
+}
+
+export const feedbackMaxLength = 2000
 
 export type DocumentSummary = {
   id: string
@@ -51,6 +70,7 @@ export type DocumentSummary = {
   latestStatus: Version['status'] | null
   updatedAt: string
   checkoutCount: number
+  readingByMe: boolean
 }
 
 // Accepted formats (FileRules.cs); the API checks again.

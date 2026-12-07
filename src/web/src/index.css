@@ -288,3 +288,68 @@ th {
   background: var(--notice-bg);
   border: 1px solid var(--line-soft);
 }
+
+.side {
+  flex: 1 1 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.tabs {
+  display: flex;
+  gap: 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.tabs [role='tab'] {
+  padding: 8px 4px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.tabs [role='tab'][aria-selected='true'] {
+  color: var(--ink);
+  font-weight: 600;
+  border-bottom-color: var(--ink);
+}
+
+.groups {
+  display: flex;
+  flex-direction: column;
+}
+
+.groups .check {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.groups input {
+  width: 18px;
+  height: 18px;
+}
+
+.label {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.feedback {
+  margin: 4px 0 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--line-soft);
+  color: var(--muted);
+  font-style: italic;
+  white-space: pre-wrap;
+}
+
+.error-text {
+  color: var(--error);
+  font-size: 12px;
+}

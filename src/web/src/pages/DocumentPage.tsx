@@ -3,17 +3,28 @@ import { type FormEvent, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { ApiError } from '../api'
 import { openVersionFile } from '../content/openFile'
-import type { DocumentDetail, Version } from '../content/types'
+import {
+  type DocumentDetail,
+  feedbackMaxLength,
+  type Permissions,
+  type ReadingCheckout,
+  type Version,
+} from '../content/types'
 import { formatDate, formatSize } from '../format'
-import { json, useApi } from '../useApi'
+import { type Api, json, useApi } from '../useApi'
 
-// Wireframe: Document detail. Check out, check in, cancel (UC-02 to UC-04), history
-// and opening versions (UC-05), restore (UC-06), PDF (UC-07), retire (UC-08).
+type Message = { kind: 'error' | 'info'; text: string }
+
+// Wireframes: Document detail, and screen 7 (Permissions and reading checkout).
+// Check out, check in, cancel (UC-02 to UC-04), history and opening versions (UC-05),
+// restore (UC-06), PDF (UC-07), retire (UC-08), who can read it (UC-15), reading
+// checkout and return with feedback (UC-17, UC-19).
 export default function DocumentPage() {
   const { id = '' } = useParams()
   const api = useApi()
   const queryClient = useQueryClient()
-  const [message, setMessage] = useState<{ kind: 'error' | 'info'; text: string } | null>(null)
+  const [message, setMessage] = useState<Message | null>(null)
+  const [tab, setTab] = useState<'versions' | 'permissions'>('versions')
 
   const detail = useQuery({
     queryKey: ['document', id],
@@ -25,6 +36,12 @@ export default function DocumentPage() {
   const history = useQuery({
     queryKey: ['history', id],
     queryFn: () => json<Version[]>(api, `/api/documents/${id}/versions`),
+    enabled: detail.isSuccess,
+  })
+  // The owner and administrators get everyone's; anyone else gets only their own.
+  const reading = useQuery({
+    queryKey: ['reading', id],
+    queryFn: () => json<ReadingCheckout[]>(api, `/api/documents/${id}/reading`),
     enabled: detail.isSuccess,
   })
 
@@ -41,6 +58,8 @@ export default function DocumentPage() {
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ['history', id] })
+      void queryClient.invalidateQueries({ queryKey: ['reading', id] })
+      void queryClient.invalidateQueries({ queryKey: ['permissions', id] })
       void queryClient.invalidateQueries({ queryKey: ['documents'] })
     },
   })
@@ -89,6 +108,15 @@ export default function DocumentPage() {
         {doc.canEdit && !doc.myCheckout && (
           <button className="btn primary" disabled={busy} onClick={() => action.mutate({ label: 'Checked out.', call: post('/checkout') })}>
             Check out
+          </button>
+        )}
+        {doc.canCheckOutForReading && (
+          <button
+            className="btn"
+            disabled={busy}
+            onClick={() => action.mutate({ label: 'Checked out for reading.', call: post('/reading') })}
+          >
+            Check out for reading
           </button>
         )}
         {shown && (
@@ -146,85 +174,109 @@ export default function DocumentPage() {
         />
       )}
 
-      <div className="split">
-        <section className="card table-wrap grow" aria-label="Versions">
-          <table>
-            <thead>
-              <tr>
-                <th>Version</th>
-                <th>State</th>
-                <th>Author</th>
-                <th>Date</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {history.data?.map((v) => (
-                <tr key={v.id}>
-                  <td>
-                    {v.number}
-                    {v.sourceNumber && <div className="hint">from {v.sourceNumber}</div>}
-                  </td>
-                  <td>
-                    <span className="chip">{v.status}</span>
-                  </td>
-                  <td>{v.authorName}</td>
-                  <td>{formatDate(v.createdAt)}</td>
-                  <td className="row-actions">
-                    <button className="link" onClick={() => open(v)}>
-                      Open
-                    </button>
-                    {v.pdf.status === 'Done' && (
-                      <button className="link" onClick={() => open(v, true)}>
-                        PDF
-                      </button>
-                    )}
-                    {v.pdf.status === 'Pending' && <span className="hint">PDF being made</span>}
-                    {v.pdf.status === 'Failed' && <span className="hint" title={v.pdf.error ?? undefined}>No PDF: {v.pdf.error}</span>}
-                    {doc.canEdit && v.id !== doc.latestVersion?.id && (
-                      <button
-                        className="link"
-                        disabled={busy}
-                        onClick={() =>
-                          action.mutate({ label: `Version ${v.number} restored as a new draft.`, call: post(`/versions/${v.id}/restore`) })
-                        }
-                      >
-                        Restore
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
+      {doc.myReading && (
+        <ReturnPanel
+          reading={doc.myReading}
+          busy={busy}
+          onReturn={(feedback) => action.mutate({ label: 'Returned. Thank you.', call: post('/reading/return', jsonBody({ feedback })) })}
+        />
+      )}
 
-        <aside className="card details" aria-label="Details">
-          <strong>Details</strong>
-          <span className="muted">Category: {doc.category.name}</span>
-          <span className="muted">Owner: {doc.ownerName}</span>
-          <span className="muted">Readable by: {doc.groups.join(', ') || 'owner only'}</span>
-          {shown && (
-            <span className="muted">
-              File: {shown.fileName} ({formatSize(shown.sizeBytes)})
-            </span>
-          )}
-          <strong>Checked out</strong>
-          {doc.checkouts.length === 0 ? (
-            <span className="muted">Not checked out</span>
-          ) : (
-            <ul className="plain">
-              {doc.checkouts.map((c) => (
-                <li key={c.userName}>
-                  {c.isMine ? 'You' : c.userName}, since {formatDate(c.takenAt)} (from {c.baseVersionNumber})
-                </li>
-              ))}
-            </ul>
-          )}
-          {doc.checkouts.length > 0 && (
-            <span className="hint">Checking out does not lock. If someone checks in first, a later check-in from an older version is refused.</span>
-          )}
-        </aside>
+      <div className="tabs" role="tablist" aria-label="Document sections">
+        <button role="tab" type="button" aria-selected={tab === 'versions'} onClick={() => setTab('versions')}>
+          Versions
+        </button>
+        <button role="tab" type="button" aria-selected={tab === 'permissions'} onClick={() => setTab('permissions')}>
+          Permissions
+        </button>
+      </div>
+
+      <div className="split">
+        {tab === 'permissions' ? (
+          <PermissionsPanel api={api} id={doc.id} onMessage={setMessage} />
+        ) : (
+          <section className="card table-wrap grow" aria-label="Versions">
+            <table>
+              <thead>
+                <tr>
+                  <th>Version</th>
+                  <th>State</th>
+                  <th>Author</th>
+                  <th>Date</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {history.data?.map((v) => (
+                  <tr key={v.id}>
+                    <td>
+                      {v.number}
+                      {v.sourceNumber && <div className="hint">from {v.sourceNumber}</div>}
+                    </td>
+                    <td>
+                      <span className="chip">{v.status}</span>
+                    </td>
+                    <td>{v.authorName}</td>
+                    <td>{formatDate(v.createdAt)}</td>
+                    <td className="row-actions">
+                      <button className="link" onClick={() => open(v)}>
+                        Open
+                      </button>
+                      {v.pdf.status === 'Done' && (
+                        <button className="link" onClick={() => open(v, true)}>
+                          PDF
+                        </button>
+                      )}
+                      {v.pdf.status === 'Pending' && <span className="hint">PDF being made</span>}
+                      {v.pdf.status === 'Failed' && <span className="hint" title={v.pdf.error ?? undefined}>No PDF: {v.pdf.error}</span>}
+                      {doc.canEdit && v.id !== doc.latestVersion?.id && (
+                        <button
+                          className="link"
+                          disabled={busy}
+                          onClick={() =>
+                            action.mutate({ label: `Version ${v.number} restored as a new draft.`, call: post(`/versions/${v.id}/restore`) })
+                          }
+                        >
+                          Restore
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        )}
+
+        <div className="side">
+          <aside className="card details" aria-label="Details">
+            <strong>Details</strong>
+            <span className="muted">Category: {doc.category.name}</span>
+            <span className="muted">Owner: {doc.ownerName}</span>
+            <span className="muted">Readable by: {doc.groups.join(', ') || 'owner only'}</span>
+            {shown && (
+              <span className="muted">
+                File: {shown.fileName} ({formatSize(shown.sizeBytes)})
+              </span>
+            )}
+            <strong>Checked out</strong>
+            {doc.checkouts.length === 0 ? (
+              <span className="muted">Not checked out</span>
+            ) : (
+              <ul className="plain">
+                {doc.checkouts.map((c) => (
+                  <li key={c.userName}>
+                    {c.isMine ? 'You' : c.userName}, since {formatDate(c.takenAt)} (from {c.baseVersionNumber})
+                  </li>
+                ))}
+              </ul>
+            )}
+            {doc.checkouts.length > 0 && (
+              <span className="hint">Checking out does not lock. If someone checks in first, a later check-in from an older version is refused.</span>
+            )}
+          </aside>
+          {reading.data && reading.data.length > 0 && <ReadingList readings={reading.data} />}
+        </div>
       </div>
     </>
   )
@@ -286,6 +338,171 @@ function CheckInPanel(props: {
         </button>
       </div>
     </form>
+  )
+}
+
+const groupNames: Record<string, string> = {
+  readers: 'Readers',
+  contributors: 'Contributors',
+  reviewers: 'Reviewers',
+  finance: 'Finance',
+  hr: 'HR',
+}
+
+// UC-15: the groups whose members may read the document. Only the owner and
+// administrators can save; everyone else sees the list read-only.
+function PermissionsPanel(props: { api: Api; id: string; onMessage: (message: Message) => void }) {
+  const { api, id, onMessage } = props
+  const queryClient = useQueryClient()
+  const permissions = useQuery({
+    queryKey: ['permissions', id],
+    queryFn: () => json<Permissions>(api, `/api/documents/${id}/permissions`),
+  })
+  // The ticked groups while editing; null means "as saved".
+  const [edited, setEdited] = useState<string[] | null>(null)
+
+  const save = useMutation({
+    mutationFn: (groups: string[]) =>
+      json<Permissions>(api, `/api/documents/${id}/permissions`, { method: 'PUT', ...jsonBody({ groups }) }),
+    onSuccess: (saved) => {
+      queryClient.setQueryData(['permissions', id], saved)
+      setEdited(null)
+      onMessage({ kind: 'info', text: 'Access saved.' })
+    },
+    onError: (error) => onMessage({ kind: 'error', text: error.message }),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ['document', id] })
+      void queryClient.invalidateQueries({ queryKey: ['documents'] })
+    },
+  })
+
+  if (permissions.isPending) return <p className="grow">Loading…</p>
+  if (permissions.isError) return <p role="alert" className="grow">{permissions.error.message}</p>
+
+  const { assignable, canChange } = permissions.data
+  const ticked = edited ?? permissions.data.groups
+  const changed = edited !== null && [...edited].sort().join() !== [...permissions.data.groups].sort().join()
+  const toggle = (group: string, on: boolean) =>
+    setEdited(on ? [...ticked, group] : ticked.filter((g) => g !== group))
+
+  return (
+    <form
+      className="card form grow"
+      aria-label="Who can read this document"
+      onSubmit={(event) => {
+        event.preventDefault()
+        save.mutate(ticked)
+      }}
+    >
+      <strong>Who can read this document</strong>
+      <span className="muted">
+        Members of the groups ticked here can find, open and ask about it. The owner and administrators can always read it.
+      </span>
+      <div className="groups">
+        {assignable.map((group) => (
+          <label key={group} className="check">
+            <input
+              type="checkbox"
+              checked={ticked.includes(group)}
+              disabled={!canChange || save.isPending}
+              onChange={(e) => toggle(group, e.target.checked)}
+            />
+            {groupNames[group] ?? group}
+          </label>
+        ))}
+        <label className="check">
+          <input type="checkbox" checked disabled /> Administrators <span className="muted">(always)</span>
+        </label>
+      </div>
+      {canChange ? (
+        <>
+          <div className="actions">
+            <button type="submit" className="btn primary" disabled={!changed || save.isPending}>
+              Save access
+            </button>
+            <button type="button" className="btn" disabled={!changed || save.isPending} onClick={() => setEdited(null)}>
+              Cancel
+            </button>
+          </div>
+          {ticked.length === 0 && <span className="hint">With no groups ticked, only the owner and administrators can read it.</span>}
+        </>
+      ) : null}
+      <span className="hint">
+        Only the owner and administrators can change this. Search results follow within minutes; answers are re-checked against these
+        groups every time.
+      </span>
+    </form>
+  )
+}
+
+// UC-19: the reader's open reading checkout, returned with optional feedback.
+function ReturnPanel(props: { reading: ReadingCheckout; busy: boolean; onReturn: (feedback: string) => void }) {
+  const { reading, busy } = props
+  const [feedback, setFeedback] = useState('')
+  const tooLong = feedback.trim().length > feedbackMaxLength
+
+  return (
+    <form
+      className="card form"
+      aria-label="Your reading checkout"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (!tooLong) props.onReturn(feedback)
+      }}
+    >
+      <strong>
+        You checked out version {reading.versionNumber} for reading {formatDate(reading.takenAt)}. It does not expire.
+      </strong>
+      <div className="field">
+        <label htmlFor="feedback">Feedback for the owner (optional)</label>
+        <textarea id="feedback" value={feedback} onChange={(e) => setFeedback(e.target.value)} rows={3} />
+        <span className={tooLong ? 'error-text' : 'hint'}>
+          {feedback.trim().length} / {feedbackMaxLength}
+        </span>
+      </div>
+      <div className="actions">
+        <button type="submit" className="btn primary" disabled={busy || tooLong}>
+          Return
+        </button>
+      </div>
+    </form>
+  )
+}
+
+// UC-17 and UC-19: reading checkouts, open ones first. The owner and administrators
+// see everyone's with feedback; others see only their own.
+function ReadingList(props: { readings: ReadingCheckout[] }) {
+  const open = props.readings.filter((r) => r.returnedAt === null)
+  const returned = props.readings.filter((r) => r.returnedAt !== null)
+  const who = (r: ReadingCheckout) => (r.isMine ? 'You' : r.readerName)
+
+  return (
+    <aside className="card details" aria-label="Reading checkouts">
+      <strong>Reading checkouts ({open.length} open)</strong>
+      {open.length > 0 && (
+        <ul className="plain">
+          {open.map((r) => (
+            <li key={r.id}>
+              {who(r)} <span className="muted">since {formatDate(r.takenAt)}, {r.versionNumber}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {returned.length > 0 && (
+        <>
+          <span className="label">Returned</span>
+          <ul className="plain">
+            {returned.map((r) => (
+              <li key={r.id}>
+                {who(r)} <span className="muted">returned {formatDate(r.returnedAt!)}, {r.versionNumber}</span>
+                {r.feedback && <blockquote className="feedback">{r.feedback}</blockquote>}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <span className="hint">Feedback is shown to the owner and administrators.</span>
+    </aside>
   )
 }
 

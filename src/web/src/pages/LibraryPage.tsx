@@ -48,6 +48,14 @@ export default function LibraryPage() {
                 <tr key={d.id}>
                   <td>
                     <Link to={`/documents/${d.id}`}>{d.title}</Link>
+                    {d.readingByMe && (
+                      <>
+                        {' '}
+                        <span className="chip" title="You have this checked out for reading">
+                          Reading
+                        </span>
+                      </>
+                    )}
                   </td>
                   <td>{d.category}</td>
                   <td>
