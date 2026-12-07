@@ -83,3 +83,26 @@ variable "dev_publish" {
   type        = bool
   default     = false
 }
+
+variable "search_sku" {
+  description = "AI Search tier: free while it passes the M3 capacity and sign-in tests, otherwise basic (about $74 a month, created only for sessions). See the decision log, M3."
+  type        = string
+  default     = "free"
+
+  validation {
+    condition     = contains(["free", "basic"], var.search_sku)
+    error_message = "search_sku must be free or basic."
+  }
+}
+
+variable "search_index_name" {
+  description = "Name of the chunk index the worker creates and the API queries."
+  type        = string
+  default     = "chunks"
+}
+
+variable "embedding_capacity" {
+  description = "Embedding deployment rate limit, in thousands of tokens per minute. Billing is per token, so this caps throughput, not cost."
+  type        = number
+  default     = 50
+}

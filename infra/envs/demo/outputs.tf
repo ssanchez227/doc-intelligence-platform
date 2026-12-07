@@ -9,6 +9,8 @@ output "platform" {
     storage_blob_endpoint           = module.platform.storage_blob_endpoint
     servicebus_fqdn                 = module.platform.servicebus_fqdn
     key_vault_uri                   = module.platform.key_vault_uri
+    search_endpoint                 = module.platform.search_endpoint
+    openai_endpoint                 = module.platform.openai_endpoint
     deploy                          = module.platform.deploy
   }
 }
