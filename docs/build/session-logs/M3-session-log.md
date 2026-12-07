@@ -1,0 +1,73 @@
+# M3 session log: Ingestion and search
+Date range: 2026-12-06 to
+Branch / PR: one branch and PR per step, as in M2: `m3-step0-decisions-infra` (step 0)
+Tag: `m3`, set once the closing PR is merged
+Demo clip: none yet
+
+**Goal:** an uploaded document becomes searchable, and search only returns what the reader may see.
+
+## What was built
+(scenarios completed, by UC ID)
+
+Planned, from the brief:
+
+| ID | Scenario | Priority | Status |
+|---|---|---|---|
+| UC-20 | Search by keyword and metadata | Must | Not started |
+| UC-28 | Handle a file that cannot be processed | Should | Not started |
+| UC-15 (index check) | Permission changes reach the search index, verified by a test | Must | Not started |
+
+- **Pipeline:** the upload API stores the file and queues a job; the worker extracts text, splits chunks, creates embeddings and writes each chunk to AI Search with its allowed groups.
+- **Failures (UC-28):** a failure marks the version failed with a reason, notifies the author, allows retry or replace, and never blocks other uploads.
+- **Search (UC-20):** filters on allowed groups in the index, then SQL re-verifies. Filters work for category, status and version. Drafts are excluded for general readers (prepares UC-26 in M4).
+- **Re-index (UC-15):** a permission change triggers a re-index of that document's chunks.
+
+## What changed from the brief
+(deviations and why)
+
+None yet.
+
+## Decisions made
+(also added to the decision log)
+
+Plan approved 2026-12-06. Logged under "M3 decisions (2026-12-06)" in the decision log:
+- entities and database context in a shared library for the API and worker;
+- the index outbox records all index work, and a Service Bus message only wakes the worker;
+- every version is indexed at check-in, and chunks carry their status, so readers get published versions only;
+- `text-embedding-3-small` at 512 dimensions, a Data Zone Standard deployment in Central US (not offered there as regional Standard);
+- in-app failure notice, no email; keyword search in M3, with the embeddings stored for M4;
+- PDF conversion to the worker as a Could;
+- free-tier facts before the test: 50 MB, and Microsoft's pages disagree on whether Free accepts Entra sign-in. Step 0 tests both on a real Free service.
+
+Still open: **AI Search free-tier capacity and Entra sign-in**, tested with `scripts/dev/search-capacity-test.ps1` after the step 0 apply.
+
+## Tests and evidence
+(what proves each scenario works, including the negative cases)
+
+Step 0: `terraform validate` passes for dev and demo; the dev plan adds AI Search (Free), Azure OpenAI with the embedding deployment and seven role assignments, and changes the API and worker settings (10 to add, 2 to change, 0 to destroy). Capacity test result: pending the apply.
+
+To be shown, from the done checklist:
+- [ ] A document uploaded in dev appears in search without a manual step
+- [ ] A reader never sees a result outside their groups; a test proves it with several groups
+- [ ] After a permission change the index matches SQL, tested
+- [ ] A corrupt file ends in a failed state with a reason and a retry path
+- [ ] Index and worker costs are measured and recorded
+- [ ] Session log written and the index updated
+
+## Left over
+(unfinished work, bugs, follow-ups, with owners)
+
+Carried in from M2:
+- Signed-in check of the M1 and M2 screens on dev, and the demo clip. Owner: the user (sign-in), then a session.
+- The `m2` tag. Owner: a session.
+- From M1: the live plan doc's checkout diagram and issues UC-02, UC-03, UC-04 and UC-29 still describe the edit lock; ODF to PDF via LibreOffice.
+- From M0: the budget alert test and required status checks (the subscription is now pay-as-you-go, so the budget alert is the only cost guard).
+
+## Needed by the next milestone
+
+M4 (questions and citations) will need from M3 (to be confirmed at close):
+- An AI Search index of chunks with embeddings and allowed groups, kept in step with SQL.
+- Security-trimmed retrieval: index filter on allowed groups, then the SQL re-check before any text reaches the model.
+- Drafts excluded for general readers, ready for UC-26.
+
+Design references: ingestion pipeline diagram, the permission-change and re-index diagram from M2, data model (Chunk); wireframe Library with search.

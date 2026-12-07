@@ -150,6 +150,90 @@ resource "azurerm_role_assignment" "sb_receive" {
 }
 
 # ---------------------------------------------------------------------------
+# AI Search (M3): the chunk index. Roles only, no API keys. The tier is a
+# variable because the Free tier is still being tested (decision log, M3).
+# The worker creates the index and writes chunks; the API only queries.
+# ---------------------------------------------------------------------------
+
+resource "azurerm_search_service" "main" {
+  name                         = "srch-${local.name}-${random_string.suffix.result}"
+  resource_group_name          = azurerm_resource_group.main.name
+  location                     = azurerm_resource_group.main.location
+  sku                          = var.search_sku
+  local_authentication_enabled = false
+  tags                         = local.tags
+}
+
+resource "azurerm_role_assignment" "search_worker" {
+  for_each             = toset(["Search Service Contributor", "Search Index Data Contributor"])
+  scope                = azurerm_search_service.main.id
+  role_definition_name = each.key
+  principal_id         = azurerm_user_assigned_identity.app["worker"].principal_id
+}
+
+resource "azurerm_role_assignment" "search_api" {
+  scope                = azurerm_search_service.main.id
+  role_definition_name = "Search Index Data Reader"
+  principal_id         = azurerm_user_assigned_identity.app["api"].principal_id
+}
+
+# Whoever runs Terraform can create and fill indexes too: the capacity test
+# and troubleshooting run from a workstation.
+resource "azurerm_role_assignment" "search_operator" {
+  for_each             = toset(["Search Service Contributor", "Search Index Data Contributor"])
+  scope                = azurerm_search_service.main.id
+  role_definition_name = each.key
+  principal_id         = data.azurerm_client_config.current.object_id
+}
+
+# ---------------------------------------------------------------------------
+# Azure OpenAI (M3): embeddings. Entra only (no keys); the custom subdomain is
+# what makes Entra tokens work. text-embedding-3-small is offered in Central US
+# as a Data Zone Standard deployment (requests stay in the US data zone).
+# ---------------------------------------------------------------------------
+
+resource "azurerm_cognitive_account" "openai" {
+  name                  = "oai-${local.name}-${random_string.suffix.result}"
+  resource_group_name   = azurerm_resource_group.main.name
+  location              = azurerm_resource_group.main.location
+  kind                  = "OpenAI"
+  sku_name              = "S0"
+  custom_subdomain_name = "oai-${local.name}-${random_string.suffix.result}"
+  local_auth_enabled    = false
+  tags                  = local.tags
+}
+
+resource "azurerm_cognitive_deployment" "embedding" {
+  name                 = "text-embedding-3-small"
+  cognitive_account_id = azurerm_cognitive_account.openai.id
+
+  model {
+    format  = "OpenAI"
+    name    = "text-embedding-3-small"
+    version = "1"
+  }
+
+  # Capacity is in thousands of tokens per minute; pay per token either way.
+  sku {
+    name     = "DataZoneStandard"
+    capacity = var.embedding_capacity
+  }
+}
+
+# Only the worker embeds in M3; the API gets this role in M4, when it embeds questions.
+resource "azurerm_role_assignment" "openai_worker" {
+  scope                = azurerm_cognitive_account.openai.id
+  role_definition_name = "Cognitive Services OpenAI User"
+  principal_id         = azurerm_user_assigned_identity.app["worker"].principal_id
+}
+
+resource "azurerm_role_assignment" "openai_operator" {
+  scope                = azurerm_cognitive_account.openai.id
+  role_definition_name = "Cognitive Services OpenAI User"
+  principal_id         = data.azurerm_client_config.current.object_id
+}
+
+# ---------------------------------------------------------------------------
 # Key Vault: RBAC mode. Few secrets are expected, since services use managed identity.
 # ---------------------------------------------------------------------------
 
@@ -266,6 +350,18 @@ locals {
   # ingress without a dependency cycle.
   web_url         = "https://ca-${local.name}-web.${azurerm_container_app_environment.main.default_domain}"
   servicebus_fqdn = "${azurerm_servicebus_namespace.main.name}.servicebus.windows.net"
+  search_endpoint = "https://${azurerm_search_service.main.name}.search.windows.net"
+
+  # Azure SQL through an app's managed identity. A paused serverless database
+  # takes up to a minute to resume, hence the long connect timeout.
+  sql_connection = { for app in ["api", "worker"] : app => join(";", [
+    "Server=tcp:${azurerm_mssql_server.main.fully_qualified_domain_name},1433",
+    "Database=${azapi_resource.sql_database.name}",
+    "Authentication=Active Directory Managed Identity",
+    "User Id=${azurerm_user_assigned_identity.app[app].client_id}",
+    "Encrypt=True",
+    "Connect Timeout=90",
+  ]) }
 
   # Settings per app, on top of the Application Insights and identity ones every app gets.
   app_settings = {
@@ -278,18 +374,14 @@ locals {
 
       # M1: Azure SQL through the API's managed identity (its database user comes
       # from scripts/dev/grant-api-database-access.sql). The API applies the EF
-      # migrations at startup. A paused serverless database takes up to a minute
-      # to resume, hence the long connect timeout.
-      Database__Provider         = "SqlServer"
-      Database__MigrateOnStartup = "true"
-      ConnectionStrings__DocIntel = join(";", [
-        "Server=tcp:${azurerm_mssql_server.main.fully_qualified_domain_name},1433",
-        "Database=${azapi_resource.sql_database.name}",
-        "Authentication=Active Directory Managed Identity",
-        "User Id=${azurerm_user_assigned_identity.app["api"].client_id}",
-        "Encrypt=True",
-        "Connect Timeout=90",
-      ])
+      # migrations at startup.
+      Database__Provider          = "SqlServer"
+      Database__MigrateOnStartup  = "true"
+      ConnectionStrings__DocIntel = local.sql_connection["api"]
+
+      # M3: search queries (read only).
+      Search__Endpoint  = local.search_endpoint
+      Search__IndexName = var.search_index_name
 
       # Document files in Blob Storage, also through the managed identity.
       Storage__Provider                = "Blob"
@@ -306,6 +398,21 @@ locals {
     worker = {
       ServiceBus__FullyQualifiedNamespace = local.servicebus_fqdn
       ServiceBus__QueueName               = azurerm_servicebus_queue.ingestion.name
+
+      # M3: the worker reads versions, groups and the index outbox from SQL (its
+      # database user comes from scripts/dev/grant-worker-database-access.sql; the
+      # API owns the migrations), reads files from Blob, embeds and writes chunks.
+      Database__Provider               = "SqlServer"
+      ConnectionStrings__DocIntel      = local.sql_connection["worker"]
+      Storage__Provider                = "Blob"
+      Storage__BlobServiceUri          = azurerm_storage_account.main.primary_blob_endpoint
+      Storage__Container               = azurerm_storage_container.documents.name
+      Storage__ManagedIdentityClientId = azurerm_user_assigned_identity.app["worker"].client_id
+      Search__Endpoint                 = local.search_endpoint
+      Search__IndexName                = var.search_index_name
+      OpenAI__Endpoint                 = azurerm_cognitive_account.openai.endpoint
+      OpenAI__EmbeddingDeployment      = azurerm_cognitive_deployment.embedding.name
+      OpenAI__EmbeddingDimensions      = "512"
     }
   }
 }

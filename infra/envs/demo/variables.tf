@@ -44,3 +44,9 @@ variable "group_object_ids" {
   description = "Entra group object IDs by key: terraform output -json group_object_ids in infra/identity."
   type        = map(string)
 }
+
+variable "search_sku" {
+  description = "AI Search tier. Basic, since a subscription has only one Free service and dev holds it."
+  type        = string
+  default     = "basic"
+}

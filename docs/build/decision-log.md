@@ -120,11 +120,22 @@ The subscription is a Free Trial with a spending limit: $200 of credit for 30 da
 - M2 closed (2026-12-06) without the signed-in check of the screens, locally or on dev; the user chose to skip it after the browser pane kept signing in the personal account. Automated tests and the dev deploy checks stand as evidence; the signed-in run is left over in the M2 session log.
 - The Azure subscription was upgraded from Free Trial to pay-as-you-go on 2026-12-06, after the trial ended and dev stopped (the registry refused logins and deploys failed for M2 steps 2 to 4). The spending limit is off, so the budget alert from M0 is now the only guard on cost.
 
+**M3 decisions (2026-12-06)**
+
+- The entities and the EF database context move into a shared library used by both the API and the worker, so the worker reads and writes SQL through the same model and migrations. The API and worker images then build with the repository root as their context (CI change). Chosen over a hand-written read model in the worker, which would duplicate the schema.
+- The `IndexOutbox` table is the record of index work for every change that affects the index: check-in, restore, publish, retire, unretire and permission change, each written in the same transaction as the change. After saving, the API sends a short message to the ingestion queue only to wake the worker; the worker then processes all pending rows, and also sweeps them on startup. A lost message delays the work but never loses it, and the worker can still scale to zero on queue length.
+- Every version is indexed when it is checked in, not only published ones. Each chunk carries its version's status; readers get published versions only, while the owner, contributors in the document's groups and administrators also get drafts. This is what makes the status and version filters (UC-20) and upload-time failures (UC-28) possible. It costs index size, which the free-tier test measures.
+- Embeddings: `text-embedding-3-small` reduced to 512 dimensions. In Central US it is offered as a Data Zone Standard deployment (US data zone: requests are processed within the US), not as a regional Standard one (Microsoft Learn region tables, checked 2026-12-06). Chunks are fixed-size with overlap to start; the M4 evaluation harness decides any change.
+- The author is told of a failed ingestion in the app: the version shows Failed with its reason, the Library shows a "my failed uploads" notice, and an audit event is written. No email, which would need a mail service.
+- M3 search (UC-20) is keyword search with filters. The embeddings are stored from the start so M4 can add vector and hybrid retrieval without re-indexing.
+- Moving PDF conversion (UC-07) from the API to the worker is the last M3 step, as a Could; if time runs short it moves to a later milestone.
+- Free-tier facts found before the capacity test (2026-12-06): Microsoft Learn says the Free tier has 50 MB of storage, one free service per subscription, and may be deleted after long inactivity. Its pages disagree on Entra sign-in: the role-based access article lists any tier "including free", while "Try Azure AI Search for free" says Free does not support managed identities for Entra authentication. A Microsoft Q&A answer reports vector index creation stalling on Free. Step 0 therefore tests two things on a real Free service: whether the worker's managed identity can write to an index with API keys off, and how much a 512-dimension vector index holds. Keys in Key Vault are not a fallback, since the rule is managed identity for service-to-service access; if Free fails either test, the choice is between Basic (about $74 a month, created only for sessions) and the Serverless tier (consumption-priced, billed since 2026-09-13), priced at that point.
+
 ## Open
 
 | Question | Needed by | Notes |
 |---|---|---|
-| Does the AI Search free tier hold the vector index we need | M3 | Moved from M0 on 2026-11-17; decides whether M3 stays free |
+| Does the AI Search free tier hold the vector index we need | M3 | Moved from M0 on 2026-11-17; decides whether M3 stays free. Being tested in M3 step 0, see "M3 decisions" |
 | UC-46 details: who approves, does the copy expire, can the recipient be outside the system | M7 | Assumed: owner or designated approver, no stated expiry, undecided |
 | Restart point of a send-back when several reviewers have already approved | M5 | Current answer: continue at the reviewer who sent it back |
 
@@ -145,3 +156,4 @@ The subscription is a Free Trial with a spending limit: $200 of credit for 30 da
 - 2026-11-29: M1 closed; API database roles and the skipped dev check logged.
 - 2026-12-01: M2 decisions logged (who sets permissions, index outbox, denied access, group overage, reading checkout).
 - 2026-12-06: M2 closed; the skipped dev check and the pay-as-you-go upgrade logged; the Free Trial question closed.
+- 2026-12-06: M3 decisions logged (shared data library, outbox for all index work, every version indexed, embeddings, in-app failure notice, keyword search first) with the free-tier facts found before the capacity test.

@@ -44,3 +44,11 @@ output "deploy" {
     app_names          = { for k, v in azurerm_container_app.app : k => v.name }
   }
 }
+
+output "search_endpoint" {
+  value = local.search_endpoint
+}
+
+output "openai_endpoint" {
+  value = azurerm_cognitive_account.openai.endpoint
+}
