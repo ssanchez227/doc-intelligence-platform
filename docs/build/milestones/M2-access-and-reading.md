@@ -27,8 +27,8 @@ Data model (Permission, Lease); wireframes Document detail and screen 7, Permiss
 
 ## Done checklist
 
-- [ ] UC-15, UC-16, UC-17 and UC-19 each have passing tests, including the negative cases
-- [ ] A leak test proves a denied user learns nothing about a document, including its title
+- [x] UC-15, UC-16, UC-17 and UC-19 each have passing tests, including the negative cases
+- [x] A leak test proves a denied user learns nothing about a document, including its title
 - [x] The permission-change and re-index diagram is in the plan doc
-- [ ] A permission-change event is emitted for M3 to consume
-- [ ] Session log written and the index updated
+- [x] A permission-change event is emitted for M3 to consume
+- [x] Session log written and the index updated
