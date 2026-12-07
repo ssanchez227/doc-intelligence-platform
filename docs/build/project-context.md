@@ -26,7 +26,7 @@ M0 Foundation is closed (2026-11-28); see `docs/build/session-logs/M0-session-lo
 
 ## Open decisions
 
-See "Open" in `docs/build/decision-log.md`: AI Search free-tier vector capacity, Free Trial end date, UC-46 details, send-back restart point.
+See "Open" in `docs/build/decision-log.md`: UC-46 details, send-back restart point.
 
 ## How to start a session
 

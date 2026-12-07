@@ -99,7 +99,10 @@ try {
                 title = "Synthetic document $([Math]::Floor($n / 10))"; content = $text; contentVector = $vec
             }
         }
-        Invoke-Search Post "indexes('$IndexName')/docs/index" @{ value = @($docs) } | Out-Null
+        # A batch can succeed while single chunks are refused (HTTP 207), so check each one.
+        $result = Invoke-Search Post "indexes('$IndexName')/docs/index" @{ value = @($docs) }
+        $refused = @($result.value | Where-Object { -not $_.status })
+        if ($refused.Count -gt 0) { throw "$($refused.Count) chunks refused: $($refused[0].errorMessage)" }
         $sent += $docs.Count
         Write-Host -NoNewline "`rUploaded $sent / $Chunks"
     }
@@ -110,18 +113,22 @@ catch {
     Write-Warning "Upload stopped after $sent chunks: $($_.Exception.Message)"
 }
 
-# 4. Sizes (statistics lag a little behind uploads)
-Start-Sleep -Seconds 20
-$stats = Invoke-Search Get "indexes('$IndexName')/stats" $null
+# 4. Sizes. Statistics lag behind uploads (about 45 seconds on Free), so wait for them.
+for ($i = 0; $i -lt 20; $i++) {
+    $stats = Invoke-Search Get "indexes('$IndexName')/stats" $null
+    if ($stats.documentCount -ge $sent -and $stats.storageSize -gt 0) { break }
+    Start-Sleep -Seconds 15
+}
 $svc = Invoke-Search Get 'servicestats' $null
 $storageQuota = $svc.counters.storageSize.quota
 $vectorQuota = $svc.counters.vectorIndexSize.quota
 Write-Host ("Chunks in index: {0}" -f $stats.documentCount)
 Write-Host ("Storage: {0:N1} MB of {1:N1} MB" -f ($stats.storageSize / 1MB), ($storageQuota / 1MB))
-Write-Host ("Vector index: {0:N1} MB of {1:N1} MB" -f ($stats.vectorIndexSize / 1MB), ($vectorQuota / 1MB))
+# The Free tier reports no vector quota (null): only storage limits it.
+Write-Host ("Vector index (in memory): {0:N1} MB, quota {1}" -f ($stats.vectorIndexSize / 1MB), $(if ($vectorQuota) { '{0:N1} MB' -f ($vectorQuota / 1MB) } else { 'none reported' }))
 if ($stats.documentCount -gt 0) {
     Write-Host ("About {0:N0} bytes per chunk; roughly {1:N0} chunks fit before the first quota." -f ($stats.storageSize / $stats.documentCount),
-        [Math]::Min($storageQuota / ($stats.storageSize / $stats.documentCount), $(if ($stats.vectorIndexSize -gt 0) { $vectorQuota / ($stats.vectorIndexSize / $stats.documentCount) } else { [double]::MaxValue })))
+        [Math]::Min($storageQuota / ($stats.storageSize / $stats.documentCount), $(if ($vectorQuota -and $stats.vectorIndexSize -gt 0) { $vectorQuota / ($stats.vectorIndexSize / $stats.documentCount) } else { [double]::MaxValue })))
 }
 
 if (-not $Keep) {

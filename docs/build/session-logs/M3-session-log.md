@@ -39,12 +39,16 @@ Plan approved 2026-12-06. Logged under "M3 decisions (2026-12-06)" in the decisi
 - PDF conversion to the worker as a Could;
 - free-tier facts before the test: 50 MB, and Microsoft's pages disagree on whether Free accepts Entra sign-in. Step 0 tests both on a real Free service.
 
-Still open: **AI Search free-tier capacity and Entra sign-in**, tested with `scripts/dev/search-capacity-test.ps1` after the step 0 apply.
+- Free-tier result (2026-12-07): AI Search stays on Free for dev. It accepts Entra sign-in with keys off and holds about 11,000 chunks (storage is the limit). Open question closed.
 
 ## Tests and evidence
 (what proves each scenario works, including the negative cases)
 
-Step 0: `terraform validate` passes for dev and demo; the dev plan adds AI Search (Free), Azure OpenAI with the embedding deployment and seven role assignments, and changes the API and worker settings (10 to add, 2 to change, 0 to destroy). Capacity test result: pending the apply.
+Step 0: `terraform validate` passes for dev and demo; the dev plan adds AI Search (Free), Azure OpenAI with the embedding deployment and seven role assignments, and changes the API and worker settings (10 to add, 2 to change, 0 to destroy). Applied to dev 2026-12-07 (10 added, 2 changed). Capacity test:
+- 5,500 synthetic chunks used 25.0 MB of the 50 MB of storage (about 4.5 KB a chunk) and 34.7 MB of in-memory vector index;
+- no vector quota is reported and no upload was refused;
+- the embedding deployment returned 512 dimensions through an Entra token.
+The test indexes were deleted afterwards. The worker database grant script has not been run yet.
 
 To be shown, from the done checklist:
 - [ ] A document uploaded in dev appears in search without a manual step
