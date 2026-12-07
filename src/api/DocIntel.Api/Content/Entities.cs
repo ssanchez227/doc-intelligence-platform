@@ -126,6 +126,27 @@ public sealed class Checkout
     public CheckoutCloseReason? CloseReason { get; set; }
 }
 
+// UC-17 and UC-19: a reader checks out the published version to read it. It is a
+// record, not a lock: it never expires, blocks nobody (readers or editors), and stays
+// open until the reader returns it, optionally with feedback the owner can see.
+// One open reading checkout per reader per document. Rows are never deleted.
+public sealed class ReadingCheckout
+{
+    public const int FeedbackMaxLength = 2000;
+
+    public Guid Id { get; set; }
+    public Guid DocumentId { get; set; }
+
+    // The published version at the time of checkout; it stays pinned if a newer one is published.
+    public Guid VersionId { get; set; }
+
+    public required string ReaderOid { get; set; }
+    public required string ReaderName { get; set; }
+    public DateTimeOffset TakenAt { get; set; }
+    public DateTimeOffset? ReturnedAt { get; set; }
+    public string? Feedback { get; set; }
+}
+
 // The ordered reviewers the author chose at check-in. Saved now; M5 runs the review.
 public sealed class ReviewerAssignment
 {

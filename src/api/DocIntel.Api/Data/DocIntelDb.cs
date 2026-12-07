@@ -14,6 +14,7 @@ public sealed class DocIntelDb(DbContextOptions<DocIntelDb> options) : DbContext
     public DbSet<DocumentGroup> DocumentGroups => Set<DocumentGroup>();
     public DbSet<DocumentVersion> Versions => Set<DocumentVersion>();
     public DbSet<Checkout> Checkouts => Set<Checkout>();
+    public DbSet<ReadingCheckout> ReadingCheckouts => Set<ReadingCheckout>();
     public DbSet<ReviewerAssignment> ReviewerAssignments => Set<ReviewerAssignment>();
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
     public DbSet<IndexOutboxEntry> IndexOutbox => Set<IndexOutboxEntry>();
@@ -91,6 +92,17 @@ public sealed class DocIntelDb(DbContextOptions<DocIntelDb> options) : DbContext
             // At most one open checkout per user per document.
             e.HasIndex(c => new { c.DocumentId, c.UserOid }).IsUnique().HasFilter("ClosedAt IS NULL");
             e.HasOne<DocumentVersion>().WithMany().HasForeignKey(c => c.BaseVersionId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        model.Entity<ReadingCheckout>(e =>
+        {
+            e.Property(r => r.ReaderOid).HasMaxLength(64);
+            e.Property(r => r.ReaderName).HasMaxLength(200);
+            e.Property(r => r.Feedback).HasMaxLength(ReadingCheckout.FeedbackMaxLength);
+            // At most one open reading checkout per reader per document.
+            e.HasIndex(r => new { r.DocumentId, r.ReaderOid }).IsUnique().HasFilter("ReturnedAt IS NULL");
+            e.HasOne<Document>().WithMany().HasForeignKey(r => r.DocumentId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<DocumentVersion>().WithMany().HasForeignKey(r => r.VersionId).OnDelete(DeleteBehavior.Restrict);
         });
 
         model.Entity<ReviewerAssignment>(e =>

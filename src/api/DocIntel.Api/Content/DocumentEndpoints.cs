@@ -80,6 +80,14 @@ public static class DocumentEndpoints
         docs.MapPut("/{id:guid}/permissions", (Guid id, PermissionsBody? body, CurrentUser user, DocumentService service, CancellationToken ct) =>
             service.SetPermissionsAsync(user, id, body?.Groups, ct));
 
+        // UC-17 and UC-19
+        docs.MapGet("/{id:guid}/reading", (Guid id, CurrentUser user, DocumentService service, CancellationToken ct) =>
+            service.ListReadingAsync(user, id, ct));
+        docs.MapPost("/{id:guid}/reading", (Guid id, CurrentUser user, DocumentService service, CancellationToken ct) =>
+            service.CheckOutForReadingAsync(user, id, ct));
+        docs.MapPost("/{id:guid}/reading/return", (Guid id, ReturnReadingBody? body, CurrentUser user, DocumentService service, CancellationToken ct) =>
+            service.ReturnReadingAsync(user, id, body?.Feedback, ct));
+
         // Publishing before M5: Administrators only, and only where configuration
         // turns it on (dev). M5 replaces it with the review's final approval.
         if (app.Configuration.GetValue<bool>("Features:DevPublish"))
