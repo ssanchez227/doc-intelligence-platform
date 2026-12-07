@@ -1,10 +1,13 @@
-# Build context: src/api
+# Build context: the repository root (the API uses the shared data library).
+#   docker build -f src/api/Dockerfile .
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
-COPY DocIntel.Api/DocIntel.Api.csproj DocIntel.Api/
-RUN dotnet restore DocIntel.Api/DocIntel.Api.csproj
-COPY DocIntel.Api/ DocIntel.Api/
-RUN dotnet publish DocIntel.Api/DocIntel.Api.csproj -c Release -o /app --no-restore
+COPY src/shared/DocIntel.Data/DocIntel.Data.csproj src/shared/DocIntel.Data/
+COPY src/api/DocIntel.Api/DocIntel.Api.csproj src/api/DocIntel.Api/
+RUN dotnet restore src/api/DocIntel.Api/DocIntel.Api.csproj
+COPY src/shared/DocIntel.Data/ src/shared/DocIntel.Data/
+COPY src/api/DocIntel.Api/ src/api/DocIntel.Api/
+RUN dotnet publish src/api/DocIntel.Api/DocIntel.Api.csproj -c Release -o /app --no-restore
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app

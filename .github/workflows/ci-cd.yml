@@ -54,6 +54,16 @@ jobs:
           dotnet-version: 10.0.x
       - run: dotnet test src/api/DocIntel.Api.Tests -c Release
 
+  # The .NET images build from the repository root (shared data library), so a
+  # broken Dockerfile shows up on the pull request, not after the merge.
+  dotnet-images:
+    name: .NET images build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -f src/api/Dockerfile .
+      - run: docker build -f src/worker/Dockerfile .
+
   web:
     name: Web lint, test and build
     runs-on: ubuntu-latest
@@ -93,7 +103,7 @@ jobs:
 
   deploy-dev:
     name: Deploy to dev
-    needs: [dotnet, dotnet-sqlserver, web, terraform]
+    needs: [dotnet, dotnet-sqlserver, dotnet-images, web, terraform]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     # The Azure identity trusts only jobs in this GitHub environment, which only
@@ -124,8 +134,8 @@ jobs:
 
       - name: Build and push images
         run: |
-          docker build -t "$REGISTRY/api:$TAG" src/api
-          docker build -t "$REGISTRY/worker:$TAG" src/worker
+          docker build -t "$REGISTRY/api:$TAG" -f src/api/Dockerfile .
+          docker build -t "$REGISTRY/worker:$TAG" -f src/worker/Dockerfile .
           docker build -t "$REGISTRY/web:$TAG" src/web \
             --build-arg VITE_API_BASE_URL="${{ vars.API_URL }}" \
             --build-arg VITE_ENTRA_TENANT_ID="${{ vars.AZURE_TENANT_ID }}" \

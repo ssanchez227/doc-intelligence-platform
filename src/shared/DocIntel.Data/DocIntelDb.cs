@@ -1,8 +1,7 @@
-using DocIntel.Api.Content;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
-namespace DocIntel.Api.Data;
+namespace DocIntel.Data;
 
 // One database for the API. Azure SQL in Azure (with migrations); SQLite for tests
 // and local runs (created from the model). Keep the model portable between both:

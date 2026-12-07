@@ -1,4 +1,4 @@
-namespace DocIntel.Api.Content;
+namespace DocIntel.Data;
 
 // The content model (M1). Versions are immutable: once written, a version's file,
 // number and author never change; only its lifecycle status does (decision log,

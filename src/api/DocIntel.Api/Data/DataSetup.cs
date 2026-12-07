@@ -1,41 +1,10 @@
-using DocIntel.Api.Storage;
+using DocIntel.Data;
 using Microsoft.EntityFrameworkCore;
 
 namespace DocIntel.Api.Data;
 
 public static class DataSetup
 {
-    // Database:Provider is "SqlServer" (Azure SQL, migrations) or "Sqlite" (tests and
-    // local runs, created from the model). ConnectionStrings:DocIntel points at it.
-    // With no provider configured the API still starts (health answers) but every
-    // data endpoint fails: an empty in-memory database stands in.
-    public static IServiceCollection AddDocIntelData(this IServiceCollection services, IConfiguration config)
-    {
-        var provider = config["Database:Provider"];
-        var connection = provider is null ? "Data Source=:memory:" : config.GetConnectionString("DocIntel")
-            ?? throw new InvalidOperationException("ConnectionStrings:DocIntel is not set.");
-
-        services.AddDbContext<DocIntelDb>(options =>
-        {
-            if (string.Equals(provider, "SqlServer", StringComparison.OrdinalIgnoreCase))
-            {
-                options.UseSqlServer(connection, sql => sql.EnableRetryOnFailure());
-            }
-            else
-            {
-                options.UseSqlite(connection);
-            }
-        });
-
-        var storage = config.GetSection("Storage").Get<StorageOptions>() ?? new StorageOptions();
-        services.AddSingleton(storage);
-        services.AddSingleton<IFileStore>(storage.Provider.Equals("Blob", StringComparison.OrdinalIgnoreCase)
-            ? new BlobFileStore(storage)
-            : new LocalFileStore(storage));
-
-        return services;
-    }
-
     // Azure SQL: apply migrations when Database:MigrateOnStartup is true (the API's
     // identity holds db_ddladmin; revisit before M8). SQLite: create from the model.
     public static async Task PrepareDatabaseAsync(this WebApplication app)

@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
 
-namespace DocIntel.Api.Data.Migrations
+namespace DocIntel.Data.Migrations
 {
     /// <inheritdoc />
     public partial class ReadingCheckout : Migration

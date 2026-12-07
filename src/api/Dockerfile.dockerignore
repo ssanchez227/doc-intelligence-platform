@@ -1,0 +1,6 @@
+# Used with the repository root as the build context: send only the .NET sources.
+*
+!src/shared/DocIntel.Data/**
+!src/api/DocIntel.Api/**
+**/bin/
+**/obj/
