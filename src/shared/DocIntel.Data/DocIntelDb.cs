@@ -77,6 +77,8 @@ public sealed class DocIntelDb(DbContextOptions<DocIntelDb> options) : DbContext
             e.Property(v => v.BlobPath).HasMaxLength(400);
             e.Property(v => v.PdfBlobPath).HasMaxLength(400);
             e.Property(v => v.PdfError).HasMaxLength(1000);
+            e.Property(v => v.IndexStatus).HasConversion<string>().HasMaxLength(16);
+            e.Property(v => v.IndexError).HasMaxLength(1000);
             e.Property(v => v.AuthorOid).HasMaxLength(64);
             e.Property(v => v.AuthorName).HasMaxLength(200);
             e.Property(v => v.Comment).HasMaxLength(1000);
@@ -131,5 +133,14 @@ public sealed class DocIntelDb(DbContextOptions<DocIntelDb> options) : DbContext
         });
 
         Seed.Categories(model);
+    }
+
+    // Records that the search index must catch up with a change to this document.
+    // Call it before the SaveChanges that saves the change, so both commit together.
+    public IndexOutboxEntry QueueIndexing(Guid documentId, string reason, DateTimeOffset at)
+    {
+        var entry = new IndexOutboxEntry { DocumentId = documentId, Reason = reason, CreatedAt = at };
+        IndexOutbox.Add(entry);
+        return entry;
     }
 }

@@ -2,35 +2,39 @@ using System.Text.Json;
 
 namespace DocIntel.Worker;
 
-/// <summary>An ingestion job: which document version to extract and index (M3 fills in the work).</summary>
-public sealed record IngestionJob(Guid DocumentId, string Version);
+/// <summary>
+/// A wake-up from the API: this document has pending rows in the index outbox.
+/// The outbox in SQL is the record of the work; the message only says "look now"
+/// (decision log, M3).
+/// </summary>
+public sealed record IndexWakeUp(Guid DocumentId);
 
 /// <summary>
-/// Turns a queue message into an ingestion job. A message that cannot be read throws,
+/// Turns a queue message into a wake-up. A message that cannot be read throws,
 /// so Service Bus retries it and, after the queue's max delivery count, dead-letters it.
 /// </summary>
 public sealed class IngestionMessageHandler(ILogger<IngestionMessageHandler> logger)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    public IngestionJob Handle(string body)
+    public IndexWakeUp Handle(string body)
     {
-        IngestionJob? job;
+        IndexWakeUp? wakeUp;
         try
         {
-            job = JsonSerializer.Deserialize<IngestionJob>(body, Json);
+            wakeUp = JsonSerializer.Deserialize<IndexWakeUp>(body, Json);
         }
         catch (JsonException ex)
         {
             throw new InvalidDataException("Ingestion message is not valid JSON.", ex);
         }
 
-        if (job is null || job.DocumentId == Guid.Empty || string.IsNullOrWhiteSpace(job.Version))
+        if (wakeUp is null || wakeUp.DocumentId == Guid.Empty)
         {
-            throw new InvalidDataException("Ingestion message needs a documentId and a version.");
+            throw new InvalidDataException("Ingestion message needs a documentId.");
         }
 
-        logger.LogInformation("Ingestion job received for document {DocumentId} version {Version}", job.DocumentId, job.Version);
-        return job;
+        logger.LogInformation("Index wake-up received for document {DocumentId}", wakeUp.DocumentId);
+        return wakeUp;
     }
 }

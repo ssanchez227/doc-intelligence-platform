@@ -1,7 +1,9 @@
 using System.Net.Http.Headers;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
+using System.Collections.Concurrent;
 using DocIntel.Api.Data;
+using DocIntel.Api.Indexing;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -50,6 +52,9 @@ public class ApiFactory : WebApplicationFactory<Program>
 
     public bool UsesSqlServer => _keepAlive is null;
 
+    // Stands in for Service Bus: records each wake-up the API sends (M3).
+    public RecordingIndexWakeUp WakeUps { get; } = new();
+
     // The dev-only publish endpoint (on in tests unless a subclass turns it off).
     protected virtual bool DevPublish => true;
 
@@ -70,12 +75,15 @@ public class ApiFactory : WebApplicationFactory<Program>
         }
 
         builder.ConfigureTestServices(services =>
+        {
             services.AddAuthentication(options =>
                 {
                     options.DefaultAuthenticateScheme = TestAuthHandler.SchemeName;
                     options.DefaultChallengeScheme = TestAuthHandler.SchemeName;
                 })
-                .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { }));
+                .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { });
+            services.AddSingleton<IIndexWakeUp>(WakeUps);
+        });
     }
 
     public HttpClient ClientFor(TestUser user)
@@ -106,6 +114,23 @@ public class ApiFactory : WebApplicationFactory<Program>
             db.Database.EnsureDeleted();
         }
         if (Directory.Exists(_filesPath)) Directory.Delete(_filesPath, recursive: true);
+    }
+}
+
+public sealed class RecordingIndexWakeUp : IIndexWakeUp
+{
+    private readonly ConcurrentQueue<Guid> _sent = new();
+
+    // When set, every send throws, as when Service Bus cannot be reached.
+    public bool Fail { get; set; }
+
+    public IReadOnlyList<Guid> Sent => [.. _sent];
+
+    public Task SendAsync(IReadOnlyCollection<Guid> documentIds, CancellationToken ct)
+    {
+        if (Fail) throw new InvalidOperationException("Service Bus is unreachable (test).");
+        foreach (var id in documentIds) _sent.Enqueue(id);
+        return Task.CompletedTask;
     }
 }
 

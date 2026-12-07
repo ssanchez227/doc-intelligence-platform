@@ -308,6 +308,18 @@ namespace DocIntel.Data.Migrations
                         .HasMaxLength(255)
                         .HasColumnType("nvarchar(255)");
 
+                    b.Property<string>("IndexError")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("IndexStatus")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<DateTimeOffset?>("IndexedAt")
+                        .HasColumnType("datetimeoffset");
+
                     b.Property<int>("Major")
                         .HasColumnType("int");
 

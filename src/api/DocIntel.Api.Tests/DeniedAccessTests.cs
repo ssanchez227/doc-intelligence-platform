@@ -74,6 +74,7 @@ public class DeniedAccessTests(ApiFactory factory) : IClassFixture<ApiFactory>
     private async Task AssertSameAsMissing(TestUser user, string endpoint)
     {
         var (doc, version) = await PublishedFinanceDocument();
+        var outboxBefore = await factory.WithDb(db => db.IndexOutbox.CountAsync(o => o.DocumentId == doc));
         var http = factory.ClientFor(user);
 
         var real = await Snapshot(await Call(http, endpoint, doc, version));
@@ -89,7 +90,7 @@ public class DeniedAccessTests(ApiFactory factory) : IClassFixture<ApiFactory>
         Assert.Equal(["0.1", "1.0"], await factory.VersionNumbers(doc));
         Assert.False(await factory.WithDb(db => db.Documents.Where(d => d.Id == doc).Select(d => d.IsRetired).SingleAsync()));
         Assert.Equal(["finance"], await factory.WithDb(db => db.DocumentGroups.Where(g => g.DocumentId == doc).Select(g => g.GroupKey).ToListAsync()));
-        Assert.False(await factory.WithDb(db => db.IndexOutbox.AnyAsync(o => o.DocumentId == doc)));
+        Assert.Equal(outboxBefore, await factory.WithDb(db => db.IndexOutbox.CountAsync(o => o.DocumentId == doc)));
         Assert.False(await factory.WithDb(db => db.ReadingCheckouts.AnyAsync(r => r.DocumentId == doc)));
     }
 

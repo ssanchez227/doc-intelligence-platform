@@ -1,5 +1,6 @@
 using DocIntel.Data.Storage;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -17,8 +18,10 @@ public static class DataServices
         var connection = provider is null ? "Data Source=:memory:" : config.GetConnectionString("DocIntel")
             ?? throw new InvalidOperationException("ConnectionStrings:DocIntel is not set.");
 
-        services.AddDbContext<DocIntelDb>(options =>
+        // Interceptors registered by the app (the API's index wake-up) join every context.
+        services.AddDbContext<DocIntelDb>((sp, options) =>
         {
+            options.AddInterceptors(sp.GetServices<IInterceptor>());
             if (string.Equals(provider, "SqlServer", StringComparison.OrdinalIgnoreCase))
             {
                 options.UseSqlServer(connection, sql => sql.EnableRetryOnFailure());

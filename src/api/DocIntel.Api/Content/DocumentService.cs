@@ -40,6 +40,7 @@ public sealed class DocumentService(DocIntelDb db, IFileStore files, TimeProvide
         AssignReviewers(version.Id, input.Reviewers);
         db.Record(user, Audit.Actions.DocumentCheckedIn, doc.Id, version.Id,
             new { version = version.Number, category = category.Name, fileName = version.FileName }, clock);
+        db.QueueIndexing(doc.Id, IndexOutboxEntry.Reasons.VersionAdded, now);
         await db.SaveChangesAsync(ct);
 
         return await GetDetailAsync(user, doc.Id, ct);
@@ -259,8 +260,9 @@ public sealed class DocumentService(DocIntelDb db, IFileStore files, TimeProvide
         db.Versions.Add(published);
         doc.PublishedVersionId = published.Id;
         doc.ConcurrencyStamp = Guid.NewGuid();
-        db.Record(actor, Audit.Actions.VersionPublished, id, published.Id,
+        var publishedEvent = db.Record(actor, Audit.Actions.VersionPublished, id, published.Id,
             new { version = published.Number, from = draft.Number, archived = previous?.Number }, clock);
+        db.QueueIndexing(id, IndexOutboxEntry.Reasons.Published, publishedEvent.At);
 
         try
         {
@@ -330,8 +332,9 @@ public sealed class DocumentService(DocIntelDb db, IFileStore files, TimeProvide
         doc.RetiredAt = retire ? clock.GetUtcNow() : null;
         doc.RetiredByName = retire ? user.Name : null;
         doc.ConcurrencyStamp = Guid.NewGuid();
-        db.Record(user, retire ? Audit.Actions.DocumentRetired : Audit.Actions.DocumentUnretired, id, doc.PublishedVersionId,
+        var change = db.Record(user, retire ? Audit.Actions.DocumentRetired : Audit.Actions.DocumentUnretired, id, doc.PublishedVersionId,
             new { reason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim() }, clock);
+        db.QueueIndexing(id, retire ? IndexOutboxEntry.Reasons.Retired : IndexOutboxEntry.Reasons.Unretired, change.At);
         try
         {
             await db.SaveChangesAsync(ct);
@@ -353,7 +356,7 @@ public sealed class DocumentService(DocIntelDb db, IFileStore files, TimeProvide
 
     // UC-15: the owner or an administrator replaces the list of groups that may read
     // the document. The change, its audit event and an index outbox row are saved in
-    // one transaction, so the search index can never miss a change (M3 reads the outbox).
+    // one transaction, so the search index can never miss a change (the worker reads the outbox).
     public async Task<PermissionsDto> SetPermissionsAsync(CurrentUser user, Guid id, IReadOnlyList<string>? groups, CancellationToken ct)
     {
         var doc = await LoadReadableAsync(user, id, ct);
@@ -382,10 +385,7 @@ public sealed class DocumentService(DocIntelDb db, IFileStore files, TimeProvide
         }
         doc.ConcurrencyStamp = Guid.NewGuid();
         var change = db.Record(user, Audit.Actions.PermissionsChanged, id, null, new { before, after }, clock);
-        db.IndexOutbox.Add(new IndexOutboxEntry
-        {
-            DocumentId = id, Reason = IndexOutboxEntry.Reasons.PermissionsChanged, CreatedAt = change.At,
-        });
+        db.QueueIndexing(id, IndexOutboxEntry.Reasons.PermissionsChanged, change.At);
 
         try
         {
@@ -497,7 +497,8 @@ public sealed class DocumentService(DocIntelDb db, IFileStore files, TimeProvide
         }
         // Changing the stamp makes a simultaneous write from the same starting point fail.
         doc.ConcurrencyStamp = Guid.NewGuid();
-        db.Record(user, action, doc.Id, version.Id, details, clock);
+        var added = db.Record(user, action, doc.Id, version.Id, details, clock);
+        db.QueueIndexing(doc.Id, IndexOutboxEntry.Reasons.VersionAdded, added.At);
 
         try
         {
