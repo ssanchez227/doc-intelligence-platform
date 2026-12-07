@@ -57,6 +57,7 @@ public sealed class DocumentService(DocIntelDb db, IFileStore files, TimeProvide
         var latest = visible.OrderByDescending(v => v.Major).ThenByDescending(v => v.Minor).FirstOrDefault();
         var published = doc.PublishedVersionId is { } pid ? byId[pid] : null;
         var checkoutDtos = checkouts.Select(c => new CheckoutDto(c.UserName, c.TakenAt, byId[c.BaseVersionId].Number, c.UserOid == user.Oid)).ToList();
+        var myReading = await OpenReadingAsync(user, id, ct);
 
         return new DocumentDetail(
             doc.Id, doc.Title, doc.Description, new CategoryDto(doc.Category!.Id, doc.Category.Name), doc.OwnerName, doc.CreatedAt,
@@ -66,7 +67,9 @@ public sealed class DocumentService(DocIntelDb db, IFileStore files, TimeProvide
             CanEdit(user, doc), user.IsAdministrator,
             // The dev-only publish endpoint applies to the latest version when it is a draft.
             features.DevPublish && user.IsAdministrator && !doc.IsRetired && latest?.Status == VersionStatus.Draft,
-            doc.Groups.Select(g => g.GroupKey).Order().ToList(), CanChangePermissions(user, doc));
+            doc.Groups.Select(g => g.GroupKey).Order().ToList(), CanChangePermissions(user, doc),
+            myReading is null ? null : ToDto(myReading, byId, user),
+            myReading is null && published is not null && !doc.IsRetired);
     }
 
     // UC-02: checking out records who, when and from which version. It never blocks.
@@ -160,6 +163,9 @@ public sealed class DocumentService(DocIntelDb db, IFileStore files, TimeProvide
             .Where(v => CanSeeVersion(user, v)).ToLookup(v => v.DocumentId);
         var checkouts = (await db.Checkouts.Where(c => ids.Contains(c.DocumentId) && c.ClosedAt == null)
             .Select(c => c.DocumentId).ToListAsync(ct)).CountBy(x => x).ToDictionary();
+        var reading = (await db.ReadingCheckouts
+            .Where(r => ids.Contains(r.DocumentId) && r.ReaderOid == user.Oid && r.ReturnedAt == null)
+            .Select(r => r.DocumentId).ToListAsync(ct)).ToHashSet();
 
         return docs.Select(d =>
             {
@@ -168,7 +174,8 @@ public sealed class DocumentService(DocIntelDb db, IFileStore files, TimeProvide
                 var published = mine.FirstOrDefault(v => v.Id == d.PublishedVersionId);
                 return new DocumentSummary(d.Id, d.Title, d.Category, d.OwnerName, d.IsRetired,
                     published?.Number, latest?.Number, latest?.Status.ToString(),
-                    mine.Count > 0 ? mine.Max(v => v.CreatedAt) : default, checkouts.GetValueOrDefault(d.Id));
+                    mine.Count > 0 ? mine.Max(v => v.CreatedAt) : default, checkouts.GetValueOrDefault(d.Id),
+                    reading.Contains(d.Id));
             })
             .Where(s => s.LatestNumber is not null)
             .OrderByDescending(s => s.UpdatedAt)
@@ -392,6 +399,83 @@ public sealed class DocumentService(DocIntelDb db, IFileStore files, TimeProvide
         return new PermissionsDto(after, GroupKeys.Assignable, true);
     }
 
+    // UC-17: anyone who can read the document checks out its published version for
+    // reading. It pins that version, never expires and blocks nobody.
+    public async Task<DocumentDetail> CheckOutForReadingAsync(CurrentUser user, Guid id, CancellationToken ct)
+    {
+        var doc = await LoadReadableAsync(user, id, ct);
+        if (doc.IsRetired) throw ContentException.Conflict(new { error = "This document is retired. An administrator can reverse that." });
+        if (doc.PublishedVersionId is not { } versionId)
+        {
+            throw ContentException.Conflict(new { error = "This document has no published version to read yet." });
+        }
+        if (await OpenReadingAsync(user, id, ct) is not null)
+        {
+            throw ContentException.Conflict(new { error = "You already have this document checked out for reading." });
+        }
+
+        var version = await db.Versions.SingleAsync(v => v.Id == versionId, ct);
+        db.ReadingCheckouts.Add(new ReadingCheckout
+        {
+            Id = Guid.NewGuid(),
+            DocumentId = id,
+            VersionId = versionId,
+            ReaderOid = user.Oid,
+            ReaderName = user.Name,
+            TakenAt = clock.GetUtcNow(),
+        });
+        db.Record(user, Audit.Actions.ReadingCheckedOut, id, versionId, new { version = version.Number }, clock);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            // The same reader checked out twice at once; the other request won.
+            db.ChangeTracker.Clear();
+            throw ContentException.Conflict(new { error = "You already have this document checked out for reading." });
+        }
+        return await GetDetailAsync(user, id, ct);
+    }
+
+    // UC-19: the reader returns their reading checkout, early or not, with optional
+    // feedback for the owner. Returning works on a retired document too: it closes the
+    // reader's own record and changes nothing about the document.
+    public async Task<DocumentDetail> ReturnReadingAsync(CurrentUser user, Guid id, string? feedback, CancellationToken ct)
+    {
+        var doc = await LoadReadableAsync(user, id, ct);
+        var reading = await OpenReadingAsync(user, id, ct)
+            ?? throw ContentException.Conflict(new { error = "You do not have this document checked out for reading." });
+        var text = string.IsNullOrWhiteSpace(feedback) ? null : feedback.Trim();
+        if (text?.Length > ReadingCheckout.FeedbackMaxLength)
+        {
+            throw ContentException.Invalid($"Feedback can be at most {ReadingCheckout.FeedbackMaxLength} characters.");
+        }
+
+        reading.ReturnedAt = clock.GetUtcNow();
+        reading.Feedback = text;
+        // The feedback itself stays on the checkout; the event records only that there was some.
+        db.Record(user, Audit.Actions.ReadingReturned, doc.Id, reading.VersionId, new { withFeedback = text is not null }, clock);
+        await db.SaveChangesAsync(ct);
+        return await GetDetailAsync(user, id, ct);
+    }
+
+    // UC-17 and UC-19: the owner and administrators see every reading checkout with its
+    // feedback; anyone else sees only their own. Open ones first, then newest first.
+    public async Task<IReadOnlyList<ReadingCheckoutDto>> ListReadingAsync(CurrentUser user, Guid id, CancellationToken ct)
+    {
+        var doc = await LoadReadableAsync(user, id, ct);
+        var all = doc.OwnerOid == user.Oid || user.IsAdministrator;
+        var readings = await db.ReadingCheckouts
+            .Where(r => r.DocumentId == id && (all || r.ReaderOid == user.Oid))
+            .ToListAsync(ct);
+        var versionIds = readings.Select(r => r.VersionId).Distinct().ToList();
+        var byId = await db.Versions.Where(v => versionIds.Contains(v.Id)).ToDictionaryAsync(v => v.Id, ct);
+        return readings
+            .OrderBy(r => r.ReturnedAt is null ? 0 : 1).ThenByDescending(r => r.TakenAt)
+            .Select(r => ToDto(r, byId, user)).ToList();
+    }
+
     // ---- shared steps ----
 
     private async Task CommitNewVersionAsync(CurrentUser user, Document doc, Checkout? checkout, DocumentVersion version,
@@ -550,6 +634,12 @@ public sealed class DocumentService(DocIntelDb db, IFileStore files, TimeProvide
 
     private Task<Checkout?> OpenCheckoutAsync(CurrentUser user, Guid id, CancellationToken ct) =>
         db.Checkouts.SingleOrDefaultAsync(c => c.DocumentId == id && c.UserOid == user.Oid && c.ClosedAt == null, ct);
+
+    private Task<ReadingCheckout?> OpenReadingAsync(CurrentUser user, Guid id, CancellationToken ct) =>
+        db.ReadingCheckouts.SingleOrDefaultAsync(r => r.DocumentId == id && r.ReaderOid == user.Oid && r.ReturnedAt == null, ct);
+
+    private static ReadingCheckoutDto ToDto(ReadingCheckout r, IReadOnlyDictionary<Guid, DocumentVersion> versions, CurrentUser user) =>
+        new(r.Id, r.ReaderName, versions[r.VersionId].Number, r.TakenAt, r.ReturnedAt, r.Feedback, r.ReaderOid == user.Oid);
 
     internal Task<DocumentVersion> LatestVersionAsync(Guid id, CancellationToken ct) =>
         db.Versions.Where(v => v.DocumentId == id).OrderByDescending(v => v.Major).ThenByDescending(v => v.Minor).FirstAsync(ct);

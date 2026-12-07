@@ -18,7 +18,14 @@ public sealed record DocumentDetail(
     bool IsRetired, DateTimeOffset? RetiredAt, string? RetiredByName,
     VersionDto? PublishedVersion, VersionDto? LatestVersion,
     IReadOnlyList<CheckoutDto> Checkouts, CheckoutDto? MyCheckout,
-    bool CanEdit, bool CanAdminister, bool CanPublish, IReadOnlyList<string> Groups, bool CanChangePermissions);
+    bool CanEdit, bool CanAdminister, bool CanPublish, IReadOnlyList<string> Groups, bool CanChangePermissions,
+    ReadingCheckoutDto? MyReading, bool CanCheckOutForReading);
+
+// UC-17 and UC-19: a reading checkout. Feedback is shown to its reader, the owner and administrators.
+public sealed record ReadingCheckoutDto(
+    Guid Id, string ReaderName, string VersionNumber, DateTimeOffset TakenAt, DateTimeOffset? ReturnedAt, string? Feedback, bool IsMine);
+
+public sealed record ReturnReadingBody(string? Feedback);
 
 // UC-15: who can read a document, the groups it can be shared with, and whether the
 // caller may change it.
@@ -26,7 +33,8 @@ public sealed record PermissionsDto(IReadOnlyList<string> Groups, IReadOnlyList<
 
 public sealed record DocumentSummary(
     Guid Id, string Title, string Category, string OwnerName, bool IsRetired,
-    string? PublishedNumber, string? LatestNumber, string? LatestStatus, DateTimeOffset UpdatedAt, int CheckoutCount);
+    string? PublishedNumber, string? LatestNumber, string? LatestStatus, DateTimeOffset UpdatedAt, int CheckoutCount,
+    bool ReadingByMe);
 
 // Returned with 409 when a check-in starts from an out-of-date version.
 public sealed record CheckInRefused(string Error, string LatestNumber, string LatestAuthorName, DateTimeOffset LatestCreatedAt);

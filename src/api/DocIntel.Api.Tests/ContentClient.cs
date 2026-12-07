@@ -108,6 +108,17 @@ public sealed class ContentClient(ApiFactory factory, TestUser user)
     public async Task<PermissionsDto> SetPermissionsOk(Guid id, params string[] groups) =>
         await Read<PermissionsDto>(await SetPermissions(id, groups));
 
+    public Task<HttpResponseMessage> Reading(Guid id) => _http.GetAsync($"/api/documents/{id}/reading");
+    public async Task<ReadingCheckoutDto[]> ReadingOk(Guid id) => await Read<ReadingCheckoutDto[]>(await Reading(id));
+
+    public Task<HttpResponseMessage> CheckOutForReading(Guid id) => _http.PostAsync($"/api/documents/{id}/reading", null);
+    public async Task<DocumentDetail> CheckOutForReadingOk(Guid id) => await Read<DocumentDetail>(await CheckOutForReading(id));
+
+    public Task<HttpResponseMessage> ReturnReading(Guid id, string? feedback = null) =>
+        _http.PostAsJsonAsync($"/api/documents/{id}/reading/return", new { feedback });
+    public async Task<DocumentDetail> ReturnReadingOk(Guid id, string? feedback = null) =>
+        await Read<DocumentDetail>(await ReturnReading(id, feedback));
+
     public Task<HttpResponseMessage> GetPath(string path) => _http.GetAsync(path);
     public Task<HttpResponseMessage> PostPath(string path, HttpContent? body = null) => _http.PostAsync(path, body);
 

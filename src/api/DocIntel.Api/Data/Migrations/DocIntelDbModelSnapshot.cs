@@ -394,6 +394,49 @@ namespace DocIntel.Api.Data.Migrations
                     b.ToTable("IndexOutbox", (string)null);
                 });
 
+            modelBuilder.Entity("DocIntel.Api.Content.ReadingCheckout", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("DocumentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Feedback")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<string>("ReaderName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("ReaderOid")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTimeOffset?>("ReturnedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset>("TakenAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("VersionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("VersionId");
+
+                    b.HasIndex("DocumentId", "ReaderOid")
+                        .IsUnique()
+                        .HasFilter("ReturnedAt IS NULL");
+
+                    b.ToTable("ReadingCheckouts");
+                });
+
             modelBuilder.Entity("DocIntel.Api.Content.ReviewerAssignment", b =>
                 {
                     b.Property<Guid>("Id")
@@ -493,6 +536,21 @@ namespace DocIntel.Api.Data.Migrations
                     b.HasOne("DocIntel.Api.Content.Document", null)
                         .WithMany()
                         .HasForeignKey("DocumentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("DocIntel.Api.Content.ReadingCheckout", b =>
+                {
+                    b.HasOne("DocIntel.Api.Content.Document", null)
+                        .WithMany()
+                        .HasForeignKey("DocumentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DocIntel.Api.Content.DocumentVersion", null)
+                        .WithMany()
+                        .HasForeignKey("VersionId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

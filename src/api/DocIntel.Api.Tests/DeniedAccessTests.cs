@@ -31,6 +31,7 @@ public class DeniedAccessTests(ApiFactory factory) : IClassFixture<ApiFactory>
     [
         "get detail", "get history", "open version", "open pdf", "check out", "cancel checkout",
         "check in", "restore", "retire", "unretire", "publish", "get permissions", "set permissions",
+        "get reading", "check out for reading", "return reading",
     ];
 
     private static Task<HttpResponseMessage> Call(HttpClient http, string endpoint, Guid doc, Guid version) => endpoint switch
@@ -51,6 +52,9 @@ public class DeniedAccessTests(ApiFactory factory) : IClassFixture<ApiFactory>
         "publish" => http.PostAsync($"/api/documents/{doc}/versions/{version}/publish", null),
         "get permissions" => http.GetAsync($"/api/documents/{doc}/permissions"),
         "set permissions" => http.PutAsJsonAsync($"/api/documents/{doc}/permissions", new { groups = new[] { "readers" } }),
+        "get reading" => http.GetAsync($"/api/documents/{doc}/reading"),
+        "check out for reading" => http.PostAsync($"/api/documents/{doc}/reading", null),
+        "return reading" => http.PostAsJsonAsync($"/api/documents/{doc}/reading/return", new { feedback = "test" }),
         _ => throw new ArgumentOutOfRangeException(nameof(endpoint)),
     };
 
@@ -86,6 +90,7 @@ public class DeniedAccessTests(ApiFactory factory) : IClassFixture<ApiFactory>
         Assert.False(await factory.WithDb(db => db.Documents.Where(d => d.Id == doc).Select(d => d.IsRetired).SingleAsync()));
         Assert.Equal(["finance"], await factory.WithDb(db => db.DocumentGroups.Where(g => g.DocumentId == doc).Select(g => g.GroupKey).ToListAsync()));
         Assert.False(await factory.WithDb(db => db.IndexOutbox.AnyAsync(o => o.DocumentId == doc)));
+        Assert.False(await factory.WithDb(db => db.ReadingCheckouts.AnyAsync(r => r.DocumentId == doc)));
     }
 
     [Fact]
