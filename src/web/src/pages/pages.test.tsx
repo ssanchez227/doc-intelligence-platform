@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { DocumentDetail, DocumentSummary, Version } from '../content/types'
+import type { DocumentDetail, DocumentSummary, Permissions, ReadingCheckout, Version } from '../content/types'
 import { fakeApi, json, me, renderApp, route, signIn } from '../testing'
 
 const version = (number: string, status: Version['status'], extra: Partial<Version> = {}): Version => ({
@@ -36,6 +36,9 @@ const detail = (extra: Partial<DocumentDetail> = {}): DocumentDetail => ({
   canAdminister: false,
   canPublish: false,
   groups: ['contributors', 'readers'],
+  canChangePermissions: false,
+  myReading: null,
+  canCheckOutForReading: false,
   ...extra,
 })
 
@@ -61,6 +64,7 @@ describe('Library', () => {
         latestStatus: 'Draft',
         updatedAt: '2026-11-27T10:00:00Z',
         checkoutCount: 2,
+        readingByMe: false,
       },
     ]
     fakeApi(me(), route('GET', '/api/documents?retired=false', () => json(docs)))
@@ -283,5 +287,182 @@ describe('Document detail', () => {
     renderApp('/documents/doc-1')
 
     await waitFor(() => expect(screen.getByText(/No PDF: Converting x to PDF is not supported yet./)).toBeInTheDocument())
+  })
+})
+
+const reading = (extra: Partial<ReadingCheckout> = {}): ReadingCheckout => ({
+  id: 'r-1',
+  readerName: 'Test Reader',
+  versionNumber: '1.0',
+  takenAt: '2026-12-01T09:00:00Z',
+  returnedAt: null,
+  feedback: null,
+  isMine: false,
+  ...extra,
+})
+
+const assignable = ['readers', 'contributors', 'reviewers', 'finance', 'hr']
+
+describe('Permissions (UC-15)', () => {
+  it('lets the owner choose the groups and saves the whole list', async () => {
+    let saved: Permissions = { groups: ['contributors', 'readers'], assignable, canChange: true }
+    const { calls } = fakeApi(
+      me(),
+      route('GET', '/api/documents/doc-1', () => json(detail({ canChangePermissions: true, groups: saved.groups }))),
+      route('GET', '/api/documents/doc-1/versions', () => json(history)),
+      route('GET', '/api/documents/doc-1/reading', () => json([])),
+      route('GET', '/api/documents/doc-1/permissions', () => json(saved)),
+      route('PUT', '/api/documents/doc-1/permissions', (init) => {
+        saved = { ...saved, groups: (JSON.parse(init.body as string) as { groups: string[] }).groups }
+        return json(saved)
+      }),
+    )
+    renderApp('/documents/doc-1')
+
+    fireEvent.click(await screen.findByRole('tab', { name: 'Permissions' }))
+    const form = await screen.findByRole('form', { name: 'Who can read this document' })
+    const save = within(form).getByRole('button', { name: 'Save access' })
+    expect(save).toBeDisabled()
+    expect(within(form).getByRole('checkbox', { name: /Administrators/ })).toBeDisabled()
+
+    fireEvent.click(within(form).getByRole('checkbox', { name: 'Readers' }))
+    fireEvent.click(within(form).getByRole('checkbox', { name: 'Contributors' }))
+    fireEvent.click(within(form).getByRole('checkbox', { name: 'Finance' }))
+    fireEvent.click(save)
+
+    expect(await screen.findByText('Access saved.')).toBeInTheDocument()
+    const put = calls.find((c) => c.method === 'PUT')!
+    expect(JSON.parse(put.init.body as string)).toEqual({ groups: ['finance'] })
+    await waitFor(() => expect(screen.getByText('Readable by: finance')).toBeInTheDocument())
+  })
+
+  it('shows readers the groups without a way to change them', async () => {
+    fakeApi(
+      me(['readers'], 'Test Reader'),
+      route('GET', '/api/documents/doc-1', () => json(detail({ canEdit: false }))),
+      route('GET', '/api/documents/doc-1/versions', () => json(history)),
+      route('GET', '/api/documents/doc-1/reading', () => json([])),
+      route('GET', '/api/documents/doc-1/permissions', () => json({ groups: ['contributors', 'readers'], assignable, canChange: false })),
+    )
+    renderApp('/documents/doc-1')
+
+    fireEvent.click(await screen.findByRole('tab', { name: 'Permissions' }))
+    const form = await screen.findByRole('form', { name: 'Who can read this document' })
+
+    expect(within(form).getByRole('checkbox', { name: 'Readers' })).toBeChecked()
+    expect(within(form).getByRole('checkbox', { name: 'Readers' })).toBeDisabled()
+    expect(within(form).getByRole('checkbox', { name: 'HR' })).not.toBeChecked()
+    expect(within(form).queryByRole('button', { name: 'Save access' })).not.toBeInTheDocument()
+  })
+
+  it('shows the API refusal', async () => {
+    fakeApi(
+      me(),
+      route('GET', '/api/documents/doc-1', () => json(detail({ canChangePermissions: true }))),
+      route('GET', '/api/documents/doc-1/versions', () => json(history)),
+      route('GET', '/api/documents/doc-1/reading', () => json([])),
+      route('GET', '/api/documents/doc-1/permissions', () => json({ groups: ['readers'], assignable, canChange: true })),
+      route('PUT', '/api/documents/doc-1/permissions', () =>
+        json({ error: 'This document is retired. An administrator can reverse that.' }, 409),
+      ),
+    )
+    renderApp('/documents/doc-1')
+
+    fireEvent.click(await screen.findByRole('tab', { name: 'Permissions' }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'HR' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save access' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('This document is retired.')
+  })
+})
+
+describe('Reading checkout (UC-17, UC-19)', () => {
+  it('checks out for reading, then returns it with feedback', async () => {
+    const mine = reading({ isMine: true })
+    const { calls } = fakeApi(
+      me(['readers'], 'Test Reader'),
+      route('GET', '/api/documents/doc-1', () => json(detail({ canEdit: false, canCheckOutForReading: true }))),
+      route('GET', '/api/documents/doc-1/versions', () => json(history)),
+      route('GET', '/api/documents/doc-1/reading', () => json([])),
+      route('POST', '/api/documents/doc-1/reading', () => json(detail({ canEdit: false, myReading: mine }))),
+      route('POST', '/api/documents/doc-1/reading/return', () => json(detail({ canEdit: false, canCheckOutForReading: true }))),
+    )
+    renderApp('/documents/doc-1')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Check out for reading' }))
+    const panel = await screen.findByRole('form', { name: 'Your reading checkout' })
+    expect(panel).toHaveTextContent('version 1.0 for reading')
+    expect(panel).toHaveTextContent('It does not expire.')
+    expect(screen.queryByRole('button', { name: 'Check out for reading' })).not.toBeInTheDocument()
+
+    fireEvent.change(within(panel).getByLabelText('Feedback for the owner (optional)'), { target: { value: 'Section 3 is out of date.' } })
+    fireEvent.click(within(panel).getByRole('button', { name: 'Return' }))
+
+    expect(await screen.findByText('Returned. Thank you.')).toBeInTheDocument()
+    expect(screen.queryByRole('form', { name: 'Your reading checkout' })).not.toBeInTheDocument()
+    const returned = calls.find((c) => c.method === 'POST' && c.path === '/api/documents/doc-1/reading/return')!
+    expect(JSON.parse(returned.init.body as string)).toEqual({ feedback: 'Section 3 is out of date.' })
+  })
+
+  it('will not send feedback over 2,000 characters', async () => {
+    fakeApi(
+      me(['readers'], 'Test Reader'),
+      route('GET', '/api/documents/doc-1', () => json(detail({ canEdit: false, myReading: reading({ isMine: true }) }))),
+      route('GET', '/api/documents/doc-1/versions', () => json(history)),
+      route('GET', '/api/documents/doc-1/reading', () => json([])),
+    )
+    renderApp('/documents/doc-1')
+
+    const panel = await screen.findByRole('form', { name: 'Your reading checkout' })
+    fireEvent.change(within(panel).getByLabelText('Feedback for the owner (optional)'), { target: { value: 'x'.repeat(2001) } })
+
+    expect(within(panel).getByRole('button', { name: 'Return' })).toBeDisabled()
+    expect(within(panel).getByText('2001 / 2000')).toBeInTheDocument()
+  })
+
+  it('shows the owner who is reading and the feedback of those who returned it', async () => {
+    fakeApi(
+      me(),
+      route('GET', '/api/documents/doc-1', () => json(detail({ canChangePermissions: true }))),
+      route('GET', '/api/documents/doc-1/versions', () => json(history)),
+      route('GET', '/api/documents/doc-1/reading', () =>
+        json([
+          reading({ id: 'r-2', readerName: 'Second Reader' }),
+          reading({ returnedAt: '2026-12-02T09:00:00Z', feedback: 'Clear, but section 3 contradicts the expense rules.' }),
+        ]),
+      ),
+    )
+    renderApp('/documents/doc-1')
+
+    const list = await screen.findByRole('complementary', { name: 'Reading checkouts' })
+    expect(within(list).getByText('Reading checkouts (1 open)')).toBeInTheDocument()
+    expect(within(list).getByText('Second Reader')).toBeInTheDocument()
+    expect(within(list).getByText('Clear, but section 3 contradicts the expense rules.')).toBeInTheDocument()
+  })
+
+  it('marks the documents the user is reading in the library', async () => {
+    const summary: DocumentSummary = {
+      id: 'doc-1',
+      title: 'Travel policy',
+      category: 'Policies',
+      ownerName: 'Test Contributor',
+      isRetired: false,
+      publishedNumber: '1.0',
+      latestNumber: '1.0',
+      latestStatus: 'Published',
+      updatedAt: '2026-11-27T10:00:00Z',
+      checkoutCount: 0,
+      readingByMe: true,
+    }
+    fakeApi(
+      me(['readers'], 'Test Reader'),
+      route('GET', '/api/documents?retired=false', () => json([summary, { ...summary, id: 'doc-2', title: 'Expense rules', readingByMe: false }])),
+    )
+    renderApp('/')
+
+    const reading = (await screen.findByRole('link', { name: 'Travel policy' })).closest('tr')!
+    const other = screen.getByRole('link', { name: 'Expense rules' }).closest('tr')!
+    expect(within(reading).getByText('Reading')).toBeInTheDocument()
+    expect(within(other).queryByText('Reading')).not.toBeInTheDocument()
   })
 })
