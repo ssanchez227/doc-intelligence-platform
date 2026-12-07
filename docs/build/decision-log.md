@@ -117,13 +117,14 @@ The subscription is a Free Trial with a spending limit: $200 of credit for 30 da
 - A reader in a document's groups gets the same 404 for a document that has never been published, since they could not open any version of it (the library already hid it; the detail page showed its title). Owners, contributors in its groups and administrators still see it. A version a reader may not open (a draft) answers like a missing version and is audited as `access.denied` with reason `version_not_found`.
 - UC-15 details: the groups a document can be shared with are readers, contributors, reviewers, finance and hr. Administrators are not assignable, since they always read everything. Saving the same list writes nothing (no audit event, no outbox row). A retired document's groups cannot be changed (409), like any other change to it. A removed group's row is deleted from `DocumentGroups`; the history lives in the audit event's before and after lists, so the no-permanent-deletion rule (which is about documents and versions) is kept.
 - UC-17 and UC-19 details (2026-12-06): a second reading checkout while one is open is refused (409), not silently kept. Returning works on a retired document, since it closes the reader's own record and changes nothing about the document; taking one does not. Blank feedback is stored as none. The `reading.returned` audit event records only whether there was feedback, not its text, which stays on the checkout. The owner's and administrators' list shows open checkouts first, then returned ones, newest first; it includes returned ones so feedback stays visible.
+- M2 closed (2026-12-06) without the signed-in check of the screens, locally or on dev; the user chose to skip it after the browser pane kept signing in the personal account. Automated tests and the dev deploy checks stand as evidence; the signed-in run is left over in the M2 session log.
+- The Azure subscription was upgraded from Free Trial to pay-as-you-go on 2026-12-06, after the trial ended and dev stopped (the registry refused logins and deploys failed for M2 steps 2 to 4). The spending limit is off, so the budget alert from M0 is now the only guard on cost.
 
 ## Open
 
 | Question | Needed by | Notes |
 |---|---|---|
 | Does the AI Search free tier hold the vector index we need | M3 | Moved from M0 on 2026-11-17; decides whether M3 stays free |
-| Free Trial end date | Before the trial ends | Check it in the portal and upgrade to pay-as-you-go before then |
 | UC-46 details: who approves, does the copy expire, can the recipient be outside the system | M7 | Assumed: owner or designated approver, no stated expiry, undecided |
 | Restart point of a send-back when several reviewers have already approved | M5 | Current answer: continue at the reviewer who sent it back |
 
@@ -143,3 +144,4 @@ The subscription is a Free Trial with a spending limit: $200 of credit for 30 da
 - 2026-11-28: M1 decisions made while building steps 1 to 5 (group keys, owner and draft visibility, 404 for no access, restore, retire, downloads only, built-in PDF writer).
 - 2026-11-29: M1 closed; API database roles and the skipped dev check logged.
 - 2026-12-01: M2 decisions logged (who sets permissions, index outbox, denied access, group overage, reading checkout).
+- 2026-12-06: M2 closed; the skipped dev check and the pay-as-you-go upgrade logged; the Free Trial question closed.
