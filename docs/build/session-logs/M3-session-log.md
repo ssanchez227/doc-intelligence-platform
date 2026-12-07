@@ -1,6 +1,6 @@
 # M3 session log: Ingestion and search
 Date range: 2026-12-06 to
-Branch / PR: one branch and PR per step, as in M2: `m3-step0-decisions-infra` (step 0)
+Branch / PR: one branch and PR per step, as in M2: #75 (step 0, decisions and infrastructure), #76 (step 1, shared data library and index outbox)
 Tag: `m3`, set once the closing PR is merged
 Demo clip: none yet
 
@@ -25,7 +25,8 @@ Planned, from the brief:
 ## What changed from the brief
 (deviations and why)
 
-None yet.
+- **Every version is indexed, not only published ones**, so status and version filters and upload-time failures work; readers still see published versions only.
+- **The IngestionStatus migration was written by hand**, because Smart App Control blocks the EF tool from loading the new shared library. The SQL Server CI job applies it.
 
 ## Decisions made
 (also added to the decision log)
