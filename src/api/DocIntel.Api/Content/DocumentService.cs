@@ -38,9 +38,9 @@ public sealed class DocumentService(DocIntelDb db, IFileStore files, TimeProvide
         db.Documents.Add(doc);
         db.Versions.Add(version);
         AssignReviewers(version.Id, input.Reviewers);
-        db.Record(user, Audit.Actions.DocumentCheckedIn, doc.Id, version.Id,
+        var checkedIn = db.Record(user, Audit.Actions.DocumentCheckedIn, doc.Id, version.Id,
             new { version = version.Number, category = category.Name, fileName = version.FileName }, clock);
-        db.QueueIndexing(doc.Id, IndexOutboxEntry.Reasons.VersionAdded, now);
+        db.QueueIndexing(doc.Id, IndexOutboxEntry.Reasons.VersionAdded, checkedIn.At);
         await db.SaveChangesAsync(ct);
 
         return await GetDetailAsync(user, doc.Id, ct);
