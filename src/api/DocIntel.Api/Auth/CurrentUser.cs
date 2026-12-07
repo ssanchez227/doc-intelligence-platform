@@ -13,6 +13,10 @@ public static class GroupKeys
     public const string Administrators = "administrators";
     public const string Finance = "finance";
     public const string HR = "hr";
+
+    // The groups a document can be shared with (UC-15). Administrators are left out:
+    // they can always read every document.
+    public static readonly IReadOnlyList<string> Assignable = [Readers, Contributors, Reviewers, Finance, HR];
 }
 
 // Configuration "Groups": key -> Entra group object ID, e.g. Groups__contributors.

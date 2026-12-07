@@ -131,6 +131,8 @@ public static class TestUsers
     public static readonly TestUser Contributor2 = new("oid-contributor-2", "Second Contributor", "contributors");
     public static readonly TestUser Admin = new("oid-admin", "Test Admin", "administrators");
     public static readonly TestUser Outsider = new("oid-outsider", "Test Outsider");
+    public static readonly TestUser FinanceMember = new("oid-finance", "Finance Member", "finance");
+    public static readonly TestUser HrMember = new("oid-hr", "HR Member", "hr");
 }
 
 // Replaces Entra token validation: the caller's name, oid and group IDs come from

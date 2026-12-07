@@ -66,7 +66,7 @@ public sealed class DocumentService(DocIntelDb db, IFileStore files, TimeProvide
             CanEdit(user, doc), user.IsAdministrator,
             // The dev-only publish endpoint applies to the latest version when it is a draft.
             features.DevPublish && user.IsAdministrator && !doc.IsRetired && latest?.Status == VersionStatus.Draft,
-            doc.Groups.Select(g => g.GroupKey).Order().ToList());
+            doc.Groups.Select(g => g.GroupKey).Order().ToList(), CanChangePermissions(user, doc));
     }
 
     // UC-02: checking out records who, when and from which version. It never blocks.
@@ -337,6 +337,61 @@ public sealed class DocumentService(DocIntelDb db, IFileStore files, TimeProvide
         return await GetDetailAsync(user, id, ct);
     }
 
+    // UC-15: the groups that may read the document.
+    public async Task<PermissionsDto> GetPermissionsAsync(CurrentUser user, Guid id, CancellationToken ct)
+    {
+        var doc = await LoadReadableAsync(user, id, ct);
+        return new PermissionsDto(doc.Groups.Select(g => g.GroupKey).Order().ToList(), GroupKeys.Assignable, CanChangePermissions(user, doc));
+    }
+
+    // UC-15: the owner or an administrator replaces the list of groups that may read
+    // the document. The change, its audit event and an index outbox row are saved in
+    // one transaction, so the search index can never miss a change (M3 reads the outbox).
+    public async Task<PermissionsDto> SetPermissionsAsync(CurrentUser user, Guid id, IReadOnlyList<string>? groups, CancellationToken ct)
+    {
+        var doc = await LoadReadableAsync(user, id, ct);
+        if (doc.OwnerOid != user.Oid && !user.IsAdministrator)
+        {
+            throw ContentException.Forbidden("Only the owner or an administrator can change who can read this document.");
+        }
+        if (doc.IsRetired) throw ContentException.Conflict(new { error = "This document is retired. An administrator can reverse that." });
+        if (groups is null) throw ContentException.Invalid("Send the list of groups that may read the document.");
+
+        var after = groups.Select(g => g.Trim().ToLowerInvariant()).Distinct().Order().ToList();
+        var unknown = after.Except(GroupKeys.Assignable).ToList();
+        if (unknown.Count > 0)
+        {
+            throw ContentException.Invalid($"Unknown groups: {string.Join(", ", unknown)}. Choose from: {string.Join(", ", GroupKeys.Assignable)}.");
+        }
+
+        var before = doc.Groups.Select(g => g.GroupKey).Order().ToList();
+        if (before.SequenceEqual(after)) return new PermissionsDto(before, GroupKeys.Assignable, true);
+
+        // The previous list stays in the audit event (before and after).
+        db.DocumentGroups.RemoveRange(doc.Groups.Where(g => !after.Contains(g.GroupKey)).ToList());
+        foreach (var key in after.Except(before))
+        {
+            db.DocumentGroups.Add(new DocumentGroup { DocumentId = id, GroupKey = key });
+        }
+        doc.ConcurrencyStamp = Guid.NewGuid();
+        var change = db.Record(user, Audit.Actions.PermissionsChanged, id, null, new { before, after }, clock);
+        db.IndexOutbox.Add(new IndexOutboxEntry
+        {
+            DocumentId = id, Reason = IndexOutboxEntry.Reasons.PermissionsChanged, CreatedAt = change.At,
+        });
+
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            db.ChangeTracker.Clear();
+            throw ContentException.Conflict(new { error = "The document changed at the same moment. Try again." });
+        }
+        return new PermissionsDto(after, GroupKeys.Assignable, true);
+    }
+
     // ---- shared steps ----
 
     private async Task CommitNewVersionAsync(CurrentUser user, Document doc, Checkout? checkout, DocumentVersion version,
@@ -505,6 +560,9 @@ public sealed class DocumentService(DocIntelDb db, IFileStore files, TimeProvide
     }
 
     private static bool CanEdit(CurrentUser user, Document doc) => user.IsContributor && !doc.IsRetired;
+
+    private static bool CanChangePermissions(CurrentUser user, Document doc) =>
+        (doc.OwnerOid == user.Oid || user.IsAdministrator) && !doc.IsRetired;
 
     // Drafts are for contributors and administrators; readers see published and
     // archived versions only (the published version stays what they read).

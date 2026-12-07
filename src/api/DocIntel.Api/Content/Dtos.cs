@@ -18,7 +18,11 @@ public sealed record DocumentDetail(
     bool IsRetired, DateTimeOffset? RetiredAt, string? RetiredByName,
     VersionDto? PublishedVersion, VersionDto? LatestVersion,
     IReadOnlyList<CheckoutDto> Checkouts, CheckoutDto? MyCheckout,
-    bool CanEdit, bool CanAdminister, bool CanPublish, IReadOnlyList<string> Groups);
+    bool CanEdit, bool CanAdminister, bool CanPublish, IReadOnlyList<string> Groups, bool CanChangePermissions);
+
+// UC-15: who can read a document, the groups it can be shared with, and whether the
+// caller may change it.
+public sealed record PermissionsDto(IReadOnlyList<string> Groups, IReadOnlyList<string> Assignable, bool CanChange);
 
 public sealed record DocumentSummary(
     Guid Id, string Title, string Category, string OwnerName, bool IsRetired,
