@@ -1,23 +1,7 @@
 using System.Security.Claims;
+using DocIntel.Data;
 
 namespace DocIntel.Api.Auth;
-
-// Group keys used in the database. The token carries Entra group object IDs;
-// GroupMap (configuration section "Groups") translates them, so no tenant-specific
-// ID is stored in the database or the repo.
-public static class GroupKeys
-{
-    public const string Readers = "readers";
-    public const string Contributors = "contributors";
-    public const string Reviewers = "reviewers";
-    public const string Administrators = "administrators";
-    public const string Finance = "finance";
-    public const string HR = "hr";
-
-    // The groups a document can be shared with (UC-15). Administrators are left out:
-    // they can always read every document.
-    public static readonly IReadOnlyList<string> Assignable = [Readers, Contributors, Reviewers, Finance, HR];
-}
 
 // Configuration "Groups": key -> Entra group object ID, e.g. Groups__contributors.
 public sealed class GroupMap : Dictionary<string, string>
@@ -27,8 +11,8 @@ public sealed class GroupMap : Dictionary<string, string>
 
 public sealed record CurrentUser(string Oid, string Name, IReadOnlySet<string> GroupKeys)
 {
-    public bool IsAdministrator => GroupKeys.Contains(Auth.GroupKeys.Administrators);
-    public bool IsContributor => GroupKeys.Contains(Auth.GroupKeys.Contributors);
+    public bool IsAdministrator => GroupKeys.Contains(DocIntel.Data.GroupKeys.Administrators);
+    public bool IsContributor => GroupKeys.Contains(DocIntel.Data.GroupKeys.Contributors);
 
     // True when the token could not list the user's groups (group overage).
     public bool GroupsOverage { get; init; }

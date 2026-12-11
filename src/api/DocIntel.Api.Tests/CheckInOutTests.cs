@@ -1,7 +1,7 @@
 using System.Net;
 using System.Text;
 using DocIntel.Api.Content;
-using DocIntel.Api.Storage;
+using DocIntel.Data.Storage;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 

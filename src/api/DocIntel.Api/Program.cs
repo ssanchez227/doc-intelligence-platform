@@ -5,6 +5,7 @@ using DocIntel.Api.Auth;
 using DocIntel.Api.Content;
 using DocIntel.Api.Content.Pdf;
 using DocIntel.Api.Data;
+using DocIntel.Api.Indexing;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 
@@ -45,6 +46,9 @@ builder.Services.AddOptions<CorsOptions>().Configure<IConfiguration>((options, c
 
 // Data and files (M1): see Data/DataSetup.cs for the providers per environment.
 builder.Services.AddDocIntelData(builder.Configuration);
+
+// M3: wake the ingestion worker after a save that queued index work.
+builder.Services.AddIndexWakeUp(builder.Configuration);
 
 // Token group IDs -> group keys (configuration section "Groups"), and the
 // signed-in user as the endpoints see it. Resolve CurrentUser only behind

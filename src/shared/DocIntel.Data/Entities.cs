@@ -1,4 +1,4 @@
-namespace DocIntel.Api.Content;
+namespace DocIntel.Data;
 
 // The content model (M1). Versions are immutable: once written, a version's file,
 // number and author never change; only its lifecycle status does (decision log,
@@ -64,6 +64,15 @@ public enum VersionStatus
     Archived,
 }
 
+// M3: whether a version's text is in the search index. Every version starts
+// Pending; the worker sets Indexed, or Failed with a reason (UC-28).
+public enum IndexStatus
+{
+    Pending,
+    Indexed,
+    Failed,
+}
+
 public enum PdfStatus
 {
     None,
@@ -102,6 +111,11 @@ public sealed class DocumentVersion
     public string? PdfBlobPath { get; set; }
     public string? PdfError { get; set; }
     public DateTimeOffset? PdfAt { get; set; }
+
+    // M3: ingestion into the search index (extract, chunk, embed, index).
+    public IndexStatus IndexStatus { get; set; }
+    public string? IndexError { get; set; }
+    public DateTimeOffset? IndexedAt { get; set; }
 
     public string Number => $"{Major}.{Minor}";
 }
@@ -158,13 +172,21 @@ public sealed class ReviewerAssignment
 }
 
 // A change the search index has to catch up with. Written in the same transaction
-// as the change itself; M3's worker reads pending rows, applies the document's
-// current state to every chunk and marks the row processed. Rows are never deleted.
+// as the change itself (DocIntelDb.QueueIndexing); the worker reads pending rows,
+// indexes the document's pending versions, applies its current state (groups,
+// status, retired) to every chunk and marks the row processed. The reason is for
+// tracing only: the worker always reconciles the whole document with SQL.
+// Rows are never deleted.
 public sealed class IndexOutboxEntry
 {
     public static class Reasons
     {
+        public const string VersionAdded = "version_added";
+        public const string Published = "published";
+        public const string Retired = "retired";
+        public const string Unretired = "unretired";
         public const string PermissionsChanged = "permissions_changed";
+        public const string Backfill = "backfill";
     }
 
     public long Id { get; set; }

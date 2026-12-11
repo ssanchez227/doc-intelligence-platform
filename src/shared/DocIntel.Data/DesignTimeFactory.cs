@@ -1,7 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
 
-namespace DocIntel.Api.Data;
+namespace DocIntel.Data;
 
 // Migrations are for Azure SQL only (SQLite is created from the model), so
 // `dotnet ef migrations add` always builds the model for SQL Server. The

@@ -27,8 +27,11 @@ public class PermissionsTests(ApiFactory factory) : IClassFixture<ApiFactory>
     private Task<List<string>> StoredGroups(Guid doc) =>
         factory.WithDb(db => db.DocumentGroups.Where(g => g.DocumentId == doc).OrderBy(g => g.GroupKey).Select(g => g.GroupKey).ToListAsync());
 
+    // Only the rows permission changes write; check-in and publish write their own (M3).
     private Task<List<IndexOutboxEntry>> Outbox(Guid doc) =>
-        factory.WithDb(db => db.IndexOutbox.Where(o => o.DocumentId == doc).OrderBy(o => o.Id).ToListAsync());
+        factory.WithDb(db => db.IndexOutbox
+            .Where(o => o.DocumentId == doc && o.Reason == IndexOutboxEntry.Reasons.PermissionsChanged)
+            .OrderBy(o => o.Id).ToListAsync());
 
     [Fact]
     public async Task UC15_granting_one_group_lets_its_members_see_the_document_and_hides_it_from_the_other()

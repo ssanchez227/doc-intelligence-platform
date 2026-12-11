@@ -2,7 +2,7 @@ using Azure.Identity;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 
-namespace DocIntel.Api.Storage;
+namespace DocIntel.Data.Storage;
 
 // Where document files live. Paths are written once and never overwritten
 // (versions are immutable) and nothing is deleted.

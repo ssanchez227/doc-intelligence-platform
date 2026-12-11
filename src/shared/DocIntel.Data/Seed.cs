@@ -1,8 +1,6 @@
-using DocIntel.Api.Auth;
-using DocIntel.Api.Content;
 using Microsoft.EntityFrameworkCore;
 
-namespace DocIntel.Api.Data;
+namespace DocIntel.Data;
 
 // Starter categories until categories can be managed (UC-30, M6). Default groups
 // are group keys, not Entra object IDs: the IDs are tenant-specific and stay out
