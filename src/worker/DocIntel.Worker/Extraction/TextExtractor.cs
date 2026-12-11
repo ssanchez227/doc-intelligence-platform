@@ -174,6 +174,7 @@ public static partial class TextExtractor
     {
         text = text.Replace("\r\n", "\n").Replace('\r', '\n');
         text = Spaces().Replace(text, " ");
+        text = SpaceAroundBreak().Replace(text, "\n");
         text = BlankLines().Replace(text, "\n\n");
         return text.Trim();
     }
@@ -189,6 +190,9 @@ public static partial class TextExtractor
 
     [GeneratedRegex(@"[ \t\f\v ]+")]
     private static partial Regex Spaces();
+
+    [GeneratedRegex(@" ?\n ?")]
+    private static partial Regex SpaceAroundBreak();
 
     [GeneratedRegex(@"\n[ \n]*\n")]
     private static partial Regex BlankLines();
