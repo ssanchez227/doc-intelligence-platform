@@ -1,6 +1,6 @@
 # M3 session log: Ingestion and search
 Date range: 2026-12-06 to
-Branch / PR: one branch and PR per step, as in M2: #75 (step 0, decisions and infrastructure), #76 (step 1, shared data library and index outbox)
+Branch / PR: one branch and PR per step, as in M2: #75 (step 0, decisions and infrastructure), #76 (step 1, shared data library and index outbox), #77 (step 2, worker pipeline; it also carries the free-tier result commit, which missed #75's merge)
 Tag: `m3`, set once the closing PR is merged
 Demo clip: none yet
 
@@ -40,12 +40,28 @@ Plan approved 2026-12-06. Logged under "M3 decisions (2026-12-06)" in the decisi
 - PDF conversion to the worker as a Could;
 - free-tier facts before the test: 50 MB, and Microsoft's pages disagree on whether Free accepts Entra sign-in. Step 0 tests both on a real Free service.
 
-Still open: **AI Search free-tier capacity and Entra sign-in**, tested with `scripts/dev/search-capacity-test.ps1` after the step 0 apply.
+- Free-tier result (2026-12-07): AI Search stays on Free for dev. It accepts Entra sign-in with keys off and holds about 11,000 chunks (storage is the limit). Open question closed.
 
 ## Tests and evidence
 (what proves each scenario works, including the negative cases)
 
-Step 0: `terraform validate` passes for dev and demo; the dev plan adds AI Search (Free), Azure OpenAI with the embedding deployment and seven role assignments, and changes the API and worker settings (10 to add, 2 to change, 0 to destroy). Capacity test result: pending the apply.
+Step 0: `terraform validate` passes for dev and demo; the dev plan adds AI Search (Free), Azure OpenAI with the embedding deployment and seven role assignments, and changes the API and worker settings (10 to add, 2 to change, 0 to destroy). Applied to dev 2026-12-07 (10 added, 2 changed). Capacity test:
+- 5,500 synthetic chunks used 25.0 MB of the 50 MB of storage (about 4.5 KB a chunk) and 34.7 MB of in-memory vector index;
+- no vector quota is reported and no upload was refused;
+- the embedding deployment returned 512 dimensions through an Entra token.
+The test indexes were deleted afterwards.
+
+Step 1 (CI; Smart App Control blocks the test DLLs on the workstation):
+- `IndexOutboxTests`: a new document queues its first version as Pending and wakes the worker. Check-in, publish, restore, permission change, retire and unretire each add their own row. Checkout, cancel, opening a version and saving the same groups add none. A refused check-in queues nothing and wakes nobody.
+- `IndexWakeUpFailureTests`: when the queue can't be reached, the change is still saved and its row stays pending.
+- The worker reads the new wake-up message and rejects bad ones. The API and worker images build from the repository root on every pull request.
+- CI caught a new document's outbox row taking an earlier time than its audit event; fixed before merge.
+
+Step 2 (CI: 31 worker tests, 141 API tests):
+- `TextExtractorTests`: every accepted format, and the failures UC-28 needs (damaged PDF, PDF with no text, ODF that isn't a zip, binary `.txt`, empty file, unknown type, invalid JSON); an XML entity bomb is refused.
+- `ChunkerTests`: size, overlap, nothing lost, paragraph breaks, no split words.
+- `OutboxProcessorTests`: a pending version becomes chunks with the document's groups plus its owner, status, category and a vector each. The version becomes Indexed with a `version.indexed` audit event and the row is processed. Only Pending versions are indexed. One failing document leaves its rows pending with the error and doesn't stop another. A row that failed five times is left alone.
+- Not yet shown on dev: the worker grant script and a real upload reaching the index.
 
 To be shown, from the done checklist:
 - [ ] A document uploaded in dev appears in search without a manual step

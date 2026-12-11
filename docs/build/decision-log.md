@@ -130,14 +130,29 @@ The subscription is a Free Trial with a spending limit: $200 of credit for 30 da
 - M3 search (UC-20) is keyword search with filters. The embeddings are stored from the start so M4 can add vector and hybrid retrieval without re-indexing.
 - Moving PDF conversion (UC-07) from the API to the worker is the last M3 step, as a Could; if time runs short it moves to a later milestone.
 - Free-tier facts found before the capacity test (2026-12-06): Microsoft Learn says the Free tier has 50 MB of storage, one free service per subscription, and may be deleted after long inactivity. Its pages disagree on Entra sign-in: the role-based access article lists any tier "including free", while "Try Azure AI Search for free" says Free does not support managed identities for Entra authentication. A Microsoft Q&A answer reports vector index creation stalling on Free. Step 0 therefore tests two things on a real Free service: whether the worker's managed identity can write to an index with API keys off, and how much a 512-dimension vector index holds. Keys in Key Vault are not a fallback, since the rule is managed identity for service-to-service access; if Free fails either test, the choice is between Basic (about $74 a month, created only for sessions) and the Serverless tier (consumption-priced, billed since 2026-09-13), priced at that point.
+- AI Search stays on the Free tier for dev (2026-12-07, closes the open question). Tested on a real Free service in Central US with `scripts/dev/search-capacity-test.ps1`:
+  - Entra sign-in works with API keys off: Terraform created the service with local authentication disabled, and indexes were created and filled with an Entra token through the Search Service Contributor and Search Index Data Contributor roles. The worker's managed identity uses the same roles; its first real call in step 2 confirms it.
+  - Vector fields work: a 512-dimension HNSW field created and filled without the stalling the Q&A answer described.
+  - Capacity: 5,500 synthetic chunks (1,500 characters, 512-dimension vectors, with the vector copy not stored) took 25.0 MB of the 50 MB of storage, about 4.5 KB a chunk, and 34.7 MB of in-memory vector index. Free reports no vector quota, and no upload was refused, so storage is the limit: about 11,000 chunks. A demo library of about 100 documents with three versions of ten chunks each needs about 3,000.
+  - Statistics lag uploads by about 45 seconds on Free.
+  - Risks accepted: Free runs on shared hardware and may be deleted after long inactivity (the index is rebuilt from SQL and Blob by re-queuing every version), and only one Free service exists per subscription, so demo uses Basic (`search_sku`).
+- The embedding deployment answered with 512 dimensions through an Entra token (2026-12-07).
 - M3 step 1 details (2026-12-07): every version has an index status (Pending, Indexed, Failed) with a reason and a time; new versions start Pending. The outbox reasons are version_added (check-in, new version, restore), published, retired, unretired, permissions_changed and backfill; the reason is for tracing, since the worker always reconciles the whole document with SQL. The migration adds one backfill row per existing document, so everything checked in before M3 gets indexed. The API sends the wake-up from an EF save interceptor only after the save commits, one message per document, and logs a failed send instead of failing the request, since the row is already saved. The shared library is `src/shared/DocIntel.Data` (namespace `DocIntel.Data`); a CI job builds the API and worker images on every pull request now that they build from the repository root.
 - Smart App Control on the workstation blocks the new `DocIntel.Data.dll` for the test runner and for the EF tool (2026-12-07), so the .NET tests run in CI and the IngestionStatus migration was written by hand (migration, designer and snapshot). The SQL Server CI job applies it, which checks it. The protection stays on.
+- M3 step 2, the worker pipeline (2026-12-11):
+  - PDF text comes from PdfPig (Apache-2.0), the NuGet package `PdfPig` published by the UglyToad project. The similarly named `UglyToad.PdfPig` package, which `dotnet add` offered first, is not the project's (two odd versions, last in 2024) and is not used. ODF text comes from `content.xml` (paragraphs and headings); HTML loses scripts, styles and tags; JSON and XML must parse. XML is read with DTDs prohibited and no resolver, since uploads are untrusted.
+  - Chunks are about 1,500 characters with 200 of overlap, broken at a paragraph, sentence or word near the limit.
+  - Each chunk's allowed groups are the document's group keys plus `user:{ownerOid}`, so the owner always finds their document; administrators are not listed, since the API lets them see everything. The index field names live in the shared library (`ChunkFields`) so the API queries the same names.
+  - Re-indexing a version uploads its new chunks, then removes any of its old chunks no longer present. That is not a deletion of content: the index is a copy rebuilt from SQL and Blob.
+  - Indexing a version writes a `version.indexed` audit event with the system as actor.
+  - A document whose indexing fails keeps its outbox rows pending with the attempt count and the error, and the other documents carry on. After five attempts a row is left for UC-28's failure handling (step 3) instead of being retried on every wake-up.
+  - The worker logs a failed startup sweep or index creation instead of stopping, so a missing role or database user does not crash-loop the container. Locally, without Service Bus, it sweeps every 30 seconds.
+  - Chunk metadata is read when a version is indexed. Updating the chunks of versions already indexed (a permission change, a publish archiving the previous version, retire) is step 4.
 
 ## Open
 
 | Question | Needed by | Notes |
 |---|---|---|
-| Does the AI Search free tier hold the vector index we need | M3 | Moved from M0 on 2026-11-17; decides whether M3 stays free. Being tested in M3 step 0, see "M3 decisions" |
 | UC-46 details: who approves, does the copy expire, can the recipient be outside the system | M7 | Assumed: owner or designated approver, no stated expiry, undecided |
 | Restart point of a send-back when several reviewers have already approved | M5 | Current answer: continue at the reviewer who sent it back |
 
@@ -159,4 +174,6 @@ The subscription is a Free Trial with a spending limit: $200 of credit for 30 da
 - 2026-12-01: M2 decisions logged (who sets permissions, index outbox, denied access, group overage, reading checkout).
 - 2026-12-06: M2 closed; the skipped dev check and the pay-as-you-go upgrade logged; the Free Trial question closed.
 - 2026-12-06: M3 decisions logged (shared data library, outbox for all index work, every version indexed, embeddings, in-app failure notice, keyword search first) with the free-tier facts found before the capacity test.
+- 2026-12-07: AI Search free-tier test run in dev; Free holds about 11,000 chunks and accepts Entra sign-in. Open question closed.
 - 2026-12-07: M3 step 1 decisions logged (index status, outbox reasons and backfill, wake-up after commit, migration written by hand).
+- 2026-12-11: M3 step 2 decisions logged (PdfPig, chunk size, allowed groups with the owner, stale chunks, worker failures).
