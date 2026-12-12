@@ -61,7 +61,7 @@ Step 2 (CI: 31 worker tests, 141 API tests):
 - `TextExtractorTests`: every accepted format, and the failures UC-28 needs (damaged PDF, PDF with no text, ODF that isn't a zip, binary `.txt`, empty file, unknown type, invalid JSON); an XML entity bomb is refused.
 - `ChunkerTests`: size, overlap, nothing lost, paragraph breaks, no split words.
 - `OutboxProcessorTests`: a pending version becomes chunks with the document's groups plus its owner, status, category and a vector each. The version becomes Indexed with a `version.indexed` audit event and the row is processed. Only Pending versions are indexed. One failing document leaves its rows pending with the error and doesn't stop another. A row that failed five times is left alone.
-- Not yet shown on dev: the worker grant script and a real upload reaching the index.
+- On dev (2026-12-12): PR #77 deployed, and the worker's managed identity created the `chunks` index. Its first startup sweep failed with "Login failed" because `sqldb-dip-dev` had no `id-dip-dev-worker` user; the worker logged it and kept running, as designed. The grant script was then run against `sqldb-dip-dev` (user created, db_datareader and db_datawriter). Dev holds no documents yet (only the four seeded categories), so the index is empty; a real upload reaching the index is still to be shown (step 7, needs a signed-in user).
 
 To be shown, from the done checklist:
 - [ ] A document uploaded in dev appears in search without a manual step
