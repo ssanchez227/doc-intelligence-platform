@@ -148,6 +148,15 @@ The subscription is a Free Trial with a spending limit: $200 of credit for 30 da
   - A document whose indexing fails keeps its outbox rows pending with the attempt count and the error, and the other documents carry on. After five attempts a row is left for UC-28's failure handling (step 3) instead of being retried on every wake-up.
   - The worker logs a failed startup sweep or index creation instead of stopping, so a missing role or database user does not crash-loop the container. Locally, without Service Bus, it sweeps every 30 seconds.
   - Chunk metadata is read when a version is indexed. Updating the chunks of versions already indexed (a permission change, a publish archiving the previous version, retire) is step 4.
+- M3 step 3, failures (UC-28) (2026-12-12):
+  - Two kinds of failure. A file the worker cannot read (damaged, empty, scanned, binary, unknown type) fails its version at once with a plain-language reason, since retrying cannot help; the document's other versions and other documents carry on. Anything else (embedding service, index, Blob or database) is treated as passing and retried.
+  - Passing failures: the document's outbox rows record each attempt and the technical error. After five attempts the versions still waiting are marked Failed with a general reason ("could not be indexed after several attempts"), and the rows are parked: they stay unprocessed in the outbox as the record, and are not retried again. The technical error stays in the row and the log, not in what the author sees.
+  - Retrying with Service Bus: a run that leaves documents to retry waits (30 s, 60 s, 90 s, then 2 minutes) and abandons its message, so the scaled-to-zero worker comes back without a new upload. The queue's max delivery count (5) then moves the message to the dead-letter queue, as UC-28 asks; a run that fails outright (database down) and a malformed message end there the same way. The outbox's five-attempt limit is what stops a document being retried for ever; the dead-letter queue holds the message.
+  - One run spends at most one attempt on a failing document (it is skipped for the rest of the run).
+  - Both failures write a `version.index_failed` audit event with the system as actor, marked permanent or not.
+  - Retry: `POST /api/documents/{id}/versions/{versionId}/retry-indexing`, for contributors (as for a check-in) on a document that is not retired, and only for a Failed version (409 otherwise). It sets the version back to Pending, writes a `retry` outbox row and a `version.index_retried` audit event with the earlier reason, and wakes the worker. Replacing is an ordinary new check-in.
+  - The author's notice (in-app, as decided): `GET /api/documents/failed-uploads` lists the caller's own check-ins that failed and are still the latest version of a document they can read that is not retired, so a retry or a newer check-in clears it. Versions in the history and the library summary carry their index status; the UI is step 6.
+  - `IndexedAt` means when indexing last finished, either way, so it is also the failure time.
 
 ## Open
 
@@ -177,3 +186,4 @@ The subscription is a Free Trial with a spending limit: $200 of credit for 30 da
 - 2026-12-07: AI Search free-tier test run in dev; Free holds about 11,000 chunks and accepts Entra sign-in. Open question closed.
 - 2026-12-07: M3 step 1 decisions logged (index status, outbox reasons and backfill, wake-up after commit, migration written by hand).
 - 2026-12-11: M3 step 2 decisions logged (PdfPig, chunk size, allowed groups with the owner, stale chunks, worker failures).
+- 2026-12-12: M3 step 3 decisions logged (two kinds of failure, five attempts then parked, dead-letter after five deliveries, retry endpoint, failed uploads).

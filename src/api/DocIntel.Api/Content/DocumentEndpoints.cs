@@ -68,6 +68,12 @@ public static class DocumentEndpoints
         docs.MapPost("/{id:guid}/versions/{versionId:guid}/restore", (Guid id, Guid versionId,
             CurrentUser user, DocumentService service, CancellationToken ct) => service.RestoreAsync(user, id, versionId, ct));
 
+        // UC-28: a failed version back into the indexing queue, and the caller's failed uploads.
+        docs.MapPost("/{id:guid}/versions/{versionId:guid}/retry-indexing", (Guid id, Guid versionId,
+            CurrentUser user, DocumentService service, CancellationToken ct) => service.RetryIndexingAsync(user, id, versionId, ct));
+        docs.MapGet("/failed-uploads", (CurrentUser user, DocumentService service, CancellationToken ct) =>
+            service.FailedUploadsAsync(user, ct));
+
         // UC-08
         docs.MapPost("/{id:guid}/retire", (Guid id, ReasonBody? body, CurrentUser user, DocumentService service, CancellationToken ct) =>
             service.SetRetiredAsync(user, id, retire: true, body?.Reason, ct));

@@ -2,9 +2,12 @@ namespace DocIntel.Api.Content;
 
 public sealed record PdfDto(string Status, string? Error);
 
+// M3: whether the version is in the search index (Pending, Indexed or Failed), and why not (UC-28).
+public sealed record IndexDto(string Status, string? Error);
+
 public sealed record VersionDto(
     Guid Id, string Number, string Status, string FileName, string ContentType, long SizeBytes,
-    string AuthorName, DateTimeOffset CreatedAt, string? Comment, string? SourceNumber, PdfDto Pdf);
+    string AuthorName, DateTimeOffset CreatedAt, string? Comment, string? SourceNumber, PdfDto Pdf, IndexDto Index);
 
 public sealed record CheckoutDto(string UserName, DateTimeOffset TakenAt, string BaseVersionNumber, bool IsMine);
 
@@ -34,7 +37,12 @@ public sealed record PermissionsDto(IReadOnlyList<string> Groups, IReadOnlyList<
 public sealed record DocumentSummary(
     Guid Id, string Title, string Category, string OwnerName, bool IsRetired,
     string? PublishedNumber, string? LatestNumber, string? LatestStatus, DateTimeOffset UpdatedAt, int CheckoutCount,
-    bool ReadingByMe);
+    bool ReadingByMe, string? LatestIndexStatus);
+
+// UC-28: a version the caller checked in that could not be indexed, and is still the
+// latest of its document (a newer check-in replaces it). The library shows these.
+public sealed record FailedUpload(
+    Guid DocumentId, string Title, Guid VersionId, string VersionNumber, string FileName, string Reason, DateTimeOffset? FailedAt);
 
 // Returned with 409 when a check-in starts from an out-of-date version.
 public sealed record CheckInRefused(string Error, string LatestNumber, string LatestAuthorName, DateTimeOffset LatestCreatedAt);

@@ -1,6 +1,6 @@
 # M3 session log: Ingestion and search
 Date range: 2026-12-06 to
-Branch / PR: one branch and PR per step, as in M2: #75 (step 0, decisions and infrastructure), #76 (step 1, shared data library and index outbox), #77 (step 2, worker pipeline; it also carries the free-tier result commit, which missed #75's merge)
+Branch / PR: one branch and PR per step, as in M2: #75 (step 0, decisions and infrastructure), #76 (step 1, shared data library and index outbox), #77 (step 2, worker pipeline; it also carries the free-tier result commit, which missed #75's merge), #78 (step 3, failures)
 Tag: `m3`, set once the closing PR is merged
 Demo clip: none yet
 
@@ -14,7 +14,7 @@ Planned, from the brief:
 | ID | Scenario | Priority | Status |
 |---|---|---|---|
 | UC-20 | Search by keyword and metadata | Must | Not started |
-| UC-28 | Handle a file that cannot be processed | Should | Not started |
+| UC-28 | Handle a file that cannot be processed | Should | Worker and API done (step 3); notice and Retry in the UI in step 6 |
 | UC-15 (index check) | Permission changes reach the search index, verified by a test | Must | Not started |
 
 - **Pipeline:** the upload API stores the file and queues a job; the worker extracts text, splits chunks, creates embeddings and writes each chunk to AI Search with its allowed groups.
@@ -62,6 +62,10 @@ Step 2 (CI: 31 worker tests, 141 API tests):
 - `ChunkerTests`: size, overlap, nothing lost, paragraph breaks, no split words.
 - `OutboxProcessorTests`: a pending version becomes chunks with the document's groups plus its owner, status, category and a vector each. The version becomes Indexed with a `version.indexed` audit event and the row is processed. Only Pending versions are indexed. One failing document leaves its rows pending with the error and doesn't stop another. A row that failed five times is left alone.
 - On dev (2026-12-12): PR #77 deployed, and the worker's managed identity created the `chunks` index. Its first startup sweep failed with "Login failed" because `sqldb-dip-dev` had no `id-dip-dev-worker` user; the worker logged it and kept running, as designed. The grant script was then run against `sqldb-dip-dev` (user created, db_datareader and db_datawriter). Dev holds no documents yet (only the four seeded categories), so the index is empty; a real upload reaching the index is still to be shown (step 7, needs a signed-in user).
+
+Step 3 (CI):
+- `OutboxProcessorTests`: an unreadable file marks its version Failed with the reason and a permanent `version.index_failed` event, and its row is done, while another document indexes. An unreadable version doesn't stop the document's next version. A service failure leaves the document Pending with the error on its row for another try, and the next pass indexes it once the service is back. After the fifth failure the version is Failed with the general reason (the technical error kept out of it) and the row is parked. A run skips a document that already failed in it. The redelivery wait grows and stays within the message lock.
+- `IndexingFailureTests` (API): the history and library show the failed status and reason. Retry sets Pending, adds a `retry` row, wakes the worker and is audited with the earlier reason. Retry is refused for a version that hasn't failed (409), for a reader (403), on a retired document (409), and answers 404 to an outsider and for an unknown version. Failed uploads list only the caller's own, and drop out after a retry, a newer check-in or retirement.
 
 To be shown, from the done checklist:
 - [ ] A document uploaded in dev appears in search without a manual step

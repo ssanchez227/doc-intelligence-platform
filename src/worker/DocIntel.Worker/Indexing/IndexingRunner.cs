@@ -3,6 +3,8 @@ namespace DocIntel.Worker.Indexing;
 /// <summary>
 /// Runs the outbox processor one pass at a time (a sweep and a wake-up never overlap),
 /// each pass in its own scope and database context, until a pass comes back short.
+/// A document that fails is skipped for the rest of the run, so one run spends at most
+/// one attempt on it.
 /// </summary>
 public sealed class IndexingRunner(IServiceScopeFactory scopes, ILogger<IndexingRunner> logger)
 {
@@ -15,18 +17,22 @@ public sealed class IndexingRunner(IServiceScopeFactory scopes, ILogger<Indexing
         logger.LogInformation("Chunk index is in place.");
     }
 
-    public async Task RunAsync(CancellationToken ct)
+    /// <summary>Runs until nothing is left; returns the documents that failed and will be tried again.</summary>
+    public async Task<IReadOnlyCollection<Guid>> RunAsync(CancellationToken ct)
     {
         await _gate.WaitAsync(ct);
         try
         {
-            int handled;
+            var failed = new HashSet<Guid>();
+            OutboxProcessor.PassResult pass;
             do
             {
                 using var scope = scopes.CreateScope();
-                handled = await scope.ServiceProvider.GetRequiredService<OutboxProcessor>().ProcessPendingAsync(ct);
+                pass = await scope.ServiceProvider.GetRequiredService<OutboxProcessor>().ProcessPendingAsync(failed, ct);
+                failed.UnionWith(pass.RetryLater);
             }
-            while (handled == OutboxProcessor.BatchSize);
+            while (pass.Handled == OutboxProcessor.BatchSize);
+            return failed;
         }
         finally
         {
