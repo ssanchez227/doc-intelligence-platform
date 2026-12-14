@@ -15,8 +15,13 @@ namespace DocIntel.Worker.Indexing;
 /// current groups, owner, status and category, read from SQL as it is now, not as it
 /// was when the row was written. Then the rows seen are marked processed.
 ///
-/// One document's failure never stops the others: its rows record the attempt and the
-/// error, and stay pending for the next run.
+/// Failures (UC-28) come in two kinds. A file that cannot be read (<see cref="ExtractionException"/>)
+/// will not get better by retrying: that version is marked Failed with the reason at once,
+/// and the document's other versions carry on. Anything else (the embedding service, the
+/// index or Blob unreachable) is treated as passing: the document's rows record the attempt
+/// and the error and stay pending, and after <see cref="MaxAttempts"/> the versions still
+/// waiting are marked Failed so the author sees it and can retry. One document's failure
+/// never stops the others.
 /// </summary>
 public sealed class OutboxProcessor(
     DocIntelDb db,
@@ -29,12 +34,24 @@ public sealed class OutboxProcessor(
     // Documents handled per run; the caller runs again while a full batch came back.
     public const int BatchSize = 20;
 
-    // A row that has failed this often is left for the failure handling (UC-28, step 3)
-    // instead of being retried on every wake-up.
+    // A row that has failed this often is parked: it stays in the outbox, unprocessed, as
+    // the record of what failed, and is no longer retried. The versions it was waiting
+    // for are marked Failed; a retry (the API) writes a new row.
     public const int MaxAttempts = 5;
 
-    /// <summary>Processes up to <see cref="BatchSize"/> documents; returns how many it handled.</summary>
-    public async Task<int> ProcessPendingAsync(CancellationToken ct)
+    // Shown to the author when the services, not the file, kept failing. The technical
+    // error stays in the outbox row and the log.
+    public const string GaveUpReason = "The file could not be indexed after several attempts. Try again later.";
+
+    /// <summary>The documents handled in a pass, and those that failed and will be tried again.</summary>
+    public sealed record PassResult(int Handled, IReadOnlyList<Guid> RetryLater);
+
+    /// <summary>
+    /// Processes up to <see cref="BatchSize"/> documents with pending rows, leaving out
+    /// <paramref name="skip"/>: documents that already failed earlier in the same run, so
+    /// one run never spends several attempts on them.
+    /// </summary>
+    public async Task<PassResult> ProcessPendingAsync(IReadOnlySet<Guid> skip, CancellationToken ct)
     {
         var pending = await db.IndexOutbox
             .Where(o => o.ProcessedAt == null && o.Attempts < MaxAttempts)
@@ -44,30 +61,47 @@ public sealed class OutboxProcessor(
             .ToListAsync(ct);
 
         var documents = pending
+            .Where(o => !skip.Contains(o.DocumentId))
             .GroupBy(o => o.DocumentId)
             .Take(BatchSize)
             .Select(g => (DocumentId: g.Key, LastRowId: g.Max(o => o.Id)))
             .ToList();
 
+        var retryLater = new List<Guid>();
         foreach (var (documentId, lastRowId) in documents)
         {
-            await ProcessDocumentAsync(documentId, lastRowId, ct);
+            if (!await ProcessDocumentAsync(documentId, lastRowId, ct)) retryLater.Add(documentId);
         }
-        return documents.Count;
+        return new PassResult(documents.Count, retryLater);
     }
 
-    private async Task ProcessDocumentAsync(Guid documentId, long lastRowId, CancellationToken ct)
+    /// <summary>One pass with nothing to skip.</summary>
+    public Task<PassResult> ProcessPendingAsync(CancellationToken ct) => ProcessPendingAsync(new HashSet<Guid>(), ct);
+
+    // True when the document is settled (indexed, or its versions marked Failed);
+    // false when it failed and will be tried again.
+    private async Task<bool> ProcessDocumentAsync(Guid documentId, long lastRowId, CancellationToken ct)
     {
         try
         {
             await IndexPendingVersionsAsync(documentId, ct);
             await CloseRowsAsync(documentId, lastRowId, error: null, ct);
+            return true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogError(ex, "Indexing document {DocumentId} failed; its outbox rows stay pending.", documentId);
             db.ChangeTracker.Clear();
-            await CloseRowsAsync(documentId, lastRowId, ex.Message, ct);
+            var attempts = await CloseRowsAsync(documentId, lastRowId, $"{ex.GetType().Name}: {ex.Message}", ct);
+            if (attempts < MaxAttempts)
+            {
+                logger.LogWarning(ex, "Indexing document {DocumentId} failed (attempt {Attempts} of {Max}); it will be tried again.",
+                    documentId, attempts, MaxAttempts);
+                return false;
+            }
+            logger.LogError(ex, "Indexing document {DocumentId} failed {Max} times; its waiting versions are marked failed.",
+                documentId, MaxAttempts);
+            await GiveUpAsync(documentId, ct);
+            return true;
         }
     }
 
@@ -90,9 +124,20 @@ public sealed class OutboxProcessor(
         foreach (var version in doc.Versions.Where(v => v.IndexStatus == IndexStatus.Pending).OrderBy(v => v.Major).ThenBy(v => v.Minor))
         {
             string text;
-            await using (var content = await files.OpenReadAsync(version.BlobPath, ct))
+            try
             {
+                await using var content = await files.OpenReadAsync(version.BlobPath, ct);
                 text = TextExtractor.Extract(content, version.FileName);
+            }
+            catch (ExtractionException ex)
+            {
+                // The file itself: no retry will help. The version fails with the reason
+                // and the document's other versions carry on.
+                MarkFailed(version, ex.Message, clock.GetUtcNow(), permanent: true);
+                await db.SaveChangesAsync(ct);
+                logger.LogInformation("Document {DocumentId} version {Version} cannot be indexed: {Reason}",
+                    doc.Id, version.Number, ex.Message);
+                continue;
             }
 
             var pieces = Chunker.Split(text);
@@ -126,9 +171,32 @@ public sealed class OutboxProcessor(
         }
     }
 
+    private async Task GiveUpAsync(Guid documentId, CancellationToken ct)
+    {
+        var waiting = await db.Versions
+            .Where(v => v.DocumentId == documentId && v.IndexStatus == IndexStatus.Pending)
+            .ToListAsync(ct);
+        var now = clock.GetUtcNow();
+        foreach (var version in waiting)
+        {
+            MarkFailed(version, GaveUpReason, now, permanent: false);
+        }
+        await db.SaveChangesAsync(ct);
+    }
+
+    private void MarkFailed(DocumentVersion version, string reason, DateTimeOffset now, bool permanent)
+    {
+        version.IndexStatus = IndexStatus.Failed;
+        version.IndexError = reason.Length > 1000 ? reason[..1000] : reason;
+        version.IndexedAt = now;
+        db.RecordSystem(SystemAudit.Actions.VersionIndexFailed, now, version.DocumentId, version.Id,
+            new { version = version.Number, reason = version.IndexError, permanent });
+    }
+
     // Rows up to the last one seen; rows written while this ran stay pending, so a change
-    // that lands mid-run is picked up by the next run.
-    private async Task CloseRowsAsync(Guid documentId, long lastRowId, string? error, CancellationToken ct)
+    // that lands mid-run is picked up by the next run. Returns the highest attempt count
+    // among the rows closed.
+    private async Task<int> CloseRowsAsync(Guid documentId, long lastRowId, string? error, CancellationToken ct)
     {
         var rows = await db.IndexOutbox
             .Where(o => o.DocumentId == documentId && o.ProcessedAt == null && o.Attempts < MaxAttempts && o.Id <= lastRowId)
@@ -148,5 +216,6 @@ public sealed class OutboxProcessor(
             }
         }
         await db.SaveChangesAsync(ct);
+        return rows.Count == 0 ? 0 : rows.Max(r => r.Attempts);
     }
 }

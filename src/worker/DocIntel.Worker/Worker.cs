@@ -68,10 +68,26 @@ public sealed class Worker(
 
         processor.ProcessMessageAsync += async args =>
         {
-            // A bad message throws here: retried, then dead-lettered by Service Bus.
+            // A bad message, or a run that fails outright (the database unreachable),
+            // throws here: Service Bus redelivers it, and after the queue's max delivery
+            // count (5) moves it to the dead-letter queue.
             handler.Handle(args.Message.Body.ToString());
-            await runner.RunAsync(args.CancellationToken);
-            await args.CompleteMessageAsync(args.Message, args.CancellationToken);
+            var retryLater = await runner.RunAsync(args.CancellationToken);
+            if (retryLater.Count == 0)
+            {
+                await args.CompleteMessageAsync(args.Message, args.CancellationToken);
+                return;
+            }
+
+            // Some documents failed for a passing reason and will be tried again (UC-28).
+            // Wait, then hand the message back so it comes round again; the worker would
+            // otherwise sleep until the next upload. The outbox gives up on a document after
+            // five attempts, and Service Bus on the message after five deliveries.
+            var wait = RetryDelay(args.Message.DeliveryCount);
+            logger.LogWarning("{Count} document(s) will be tried again in {Seconds} s (delivery {Delivery}).",
+                retryLater.Count, wait.TotalSeconds, args.Message.DeliveryCount);
+            await Task.Delay(wait, args.CancellationToken);
+            await args.AbandonMessageAsync(args.Message, cancellationToken: args.CancellationToken);
         };
         processor.ProcessErrorAsync += args =>
         {
@@ -84,6 +100,10 @@ public sealed class Worker(
         await IdleAsync(stoppingToken);
         await processor.StopProcessingAsync();
     }
+
+    // 30 s, 60 s, 90 s, then 2 minutes: well inside the queue's 5-minute lock.
+    public static TimeSpan RetryDelay(int deliveryCount) =>
+        TimeSpan.FromSeconds(Math.Min(30 * Math.Max(deliveryCount, 1), 120));
 
     private async Task TryAsync(string what, Func<Task> work)
     {

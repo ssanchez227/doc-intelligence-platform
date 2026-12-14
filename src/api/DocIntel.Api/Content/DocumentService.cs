@@ -176,7 +176,7 @@ public sealed class DocumentService(DocIntelDb db, IFileStore files, TimeProvide
                 return new DocumentSummary(d.Id, d.Title, d.Category, d.OwnerName, d.IsRetired,
                     published?.Number, latest?.Number, latest?.Status.ToString(),
                     mine.Count > 0 ? mine.Max(v => v.CreatedAt) : default, checkouts.GetValueOrDefault(d.Id),
-                    reading.Contains(d.Id));
+                    reading.Contains(d.Id), latest?.IndexStatus.ToString());
             })
             .Where(s => s.LatestNumber is not null)
             .OrderByDescending(s => s.UpdatedAt)
@@ -593,6 +593,65 @@ public sealed class DocumentService(DocIntelDb db, IFileStore files, TimeProvide
         }
     }
 
+    // UC-28: try indexing a failed version again, for a passing failure or once the cause
+    // is fixed. Contributors only, like a check-in. The version goes back to Pending and
+    // the worker gets a new outbox row; the earlier reason is kept in the audit event.
+    public async Task<VersionDto> RetryIndexingAsync(CurrentUser user, Guid id, Guid versionId, CancellationToken ct)
+    {
+        await LoadEditableAsync(user, id, ct);
+        var versions = await db.Versions.Where(v => v.DocumentId == id).ToListAsync(ct);
+        var version = versions.SingleOrDefault(v => v.Id == versionId);
+        if (version is null || !CanSeeVersion(user, version))
+        {
+            throw await DeniedAsync(user, id, documentExists: true, versionId, "version_not_found", ct);
+        }
+        if (version.IndexStatus != IndexStatus.Failed)
+        {
+            throw ContentException.Conflict(new
+            {
+                error = $"Version {version.Number} has not failed indexing.",
+                index = version.IndexStatus.ToString(),
+            });
+        }
+
+        var previous = version.IndexError;
+        version.IndexStatus = IndexStatus.Pending;
+        version.IndexError = null;
+        version.IndexedAt = null;
+        var retried = db.Record(user, Audit.Actions.IndexRetried, id, version.Id,
+            new { version = version.Number, previousError = previous }, clock);
+        db.QueueIndexing(id, IndexOutboxEntry.Reasons.Retry, retried.At);
+        await db.SaveChangesAsync(ct);
+        return ToDto(version, versions.ToDictionary(v => v.Id));
+    }
+
+    // UC-28: the caller's own check-ins that failed indexing and are still the latest
+    // version of a document they can read and that is not retired, newest first. A newer
+    // check-in replaces the file, so the notice goes away.
+    public async Task<IReadOnlyList<FailedUpload>> FailedUploadsAsync(CurrentUser user, CancellationToken ct)
+    {
+        var failed = await db.Versions
+            .Where(v => v.AuthorOid == user.Oid && v.IndexStatus == IndexStatus.Failed)
+            .ToListAsync(ct);
+        if (failed.Count == 0) return [];
+
+        var ids = failed.Select(v => v.DocumentId).Distinct().ToList();
+        var docs = (await db.Documents.Include(d => d.Groups).Where(d => ids.Contains(d.Id) && !d.IsRetired).ToListAsync(ct))
+            .Where(d => CanReadDocument(user, d))
+            .ToDictionary(d => d.Id);
+        var latest = (await db.Versions.Where(v => ids.Contains(v.DocumentId))
+                .Select(v => new { v.DocumentId, v.Id, v.Major, v.Minor }).ToListAsync(ct))
+            .GroupBy(v => v.DocumentId)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(v => v.Major).ThenByDescending(v => v.Minor).First().Id);
+
+        return failed
+            .Where(v => docs.ContainsKey(v.DocumentId) && latest[v.DocumentId] == v.Id && CanSeeVersion(user, v))
+            .OrderByDescending(v => v.IndexedAt)
+            .Select(v => new FailedUpload(v.DocumentId, docs[v.DocumentId].Title, v.Id, v.Number, v.FileName,
+                v.IndexError ?? "The file could not be indexed.", v.IndexedAt))
+            .ToList();
+    }
+
     // Every document endpoint starts here, before any role or state check, so a
     // caller who cannot read the document never learns it exists (UC-16).
     internal async Task<Document> LoadReadableAsync(CurrentUser user, Guid id, CancellationToken ct)
@@ -663,5 +722,6 @@ public sealed class DocumentService(DocIntelDb db, IFileStore files, TimeProvide
     internal static VersionDto ToDto(DocumentVersion v, IReadOnlyDictionary<Guid, DocumentVersion> all) => new(
         v.Id, v.Number, v.Status.ToString(), v.FileName, v.ContentType, v.SizeBytes, v.AuthorName, v.CreatedAt, v.Comment,
         v.SourceVersionId is { } s && all.TryGetValue(s, out var source) ? source.Number : null,
-        new PdfDto(v.PdfStatus.ToString(), v.PdfError));
+        new PdfDto(v.PdfStatus.ToString(), v.PdfError),
+        new IndexDto(v.IndexStatus.ToString(), v.IndexError));
 }

@@ -115,6 +115,7 @@ public sealed class DocumentVersion
     // M3: ingestion into the search index (extract, chunk, embed, index).
     public IndexStatus IndexStatus { get; set; }
     public string? IndexError { get; set; }
+    // When indexing last finished, either way: Indexed or Failed.
     public DateTimeOffset? IndexedAt { get; set; }
 
     public string Number => $"{Major}.{Minor}";
@@ -187,6 +188,7 @@ public sealed class IndexOutboxEntry
         public const string Unretired = "unretired";
         public const string PermissionsChanged = "permissions_changed";
         public const string Backfill = "backfill";
+        public const string Retry = "retry";
     }
 
     public long Id { get; set; }

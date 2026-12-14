@@ -37,11 +37,13 @@ public sealed class OutboxProcessorTests : IDisposable
 
     private DocIntelDb NewDb() => new(new DbContextOptionsBuilder<DocIntelDb>().UseSqlite(_connection).Options);
 
-    private async Task<int> RunAsync()
+    private async Task<int> RunAsync() => (await PassAsync()).Handled;
+
+    private async Task<OutboxProcessor.PassResult> PassAsync(params Guid[] skip)
     {
         await using var db = NewDb();
         var processor = new OutboxProcessor(db, _store, _embedder, _index, TimeProvider.System, NullLogger<OutboxProcessor>.Instance);
-        return await processor.ProcessPendingAsync(CancellationToken.None);
+        return await processor.ProcessPendingAsync(skip.ToHashSet(), CancellationToken.None);
     }
 
     // A document in Finance (category 3, groups finance) with one version per file given,
@@ -144,23 +146,117 @@ public sealed class OutboxProcessorTests : IDisposable
         Assert.Equal("New text", Assert.Single(_index.Chunks[versions[1]]).Content);
     }
 
+    // UC-28: a file that cannot be read fails at once with its reason; the others carry on.
     [Fact]
-    public async Task A_document_that_fails_does_not_stop_the_others_and_its_rows_stay_pending_with_the_error()
+    public async Task An_unreadable_file_marks_its_version_failed_with_the_reason_and_the_others_still_index()
     {
         var (bad, badVersions) = await Seed("Broken", ("broken.pdf", Text("%PDF-1.7 not a pdf"), IndexStatus.Pending));
         var (good, goodVersions) = await Seed("Fine", ("fine.md", Text("Readable"), IndexStatus.Pending));
 
-        Assert.Equal(2, await RunAsync());
+        var pass = await PassAsync();
 
+        Assert.Equal(2, pass.Handled);
+        Assert.Empty(pass.RetryLater);
         Assert.Single(_index.Chunks[goodVersions[0]]);
         Assert.False(_index.Chunks.ContainsKey(badVersions[0]));
 
+        var version = await Query(db => db.Versions.SingleAsync(v => v.Id == badVersions[0]));
+        Assert.Equal(IndexStatus.Failed, version.IndexStatus);
+        Assert.Contains("could not be read as a PDF", version.IndexError);
+        Assert.NotNull(version.IndexedAt);
+
+        var audit = await Query(db => db.AuditEvents.SingleAsync(a => a.DocumentId == bad));
+        Assert.Equal(SystemAudit.Actions.VersionIndexFailed, audit.Action);
+        Assert.Equal(badVersions[0], audit.VersionId);
+        Assert.Contains("\"permanent\":true", audit.Details);
+
+        // The failure is settled on the version, so the row is done: no retry would help.
         var badRow = await Query(db => db.IndexOutbox.SingleAsync(o => o.DocumentId == bad));
-        Assert.Null(badRow.ProcessedAt);
-        Assert.Equal(1, badRow.Attempts);
-        Assert.Contains("could not be read as a PDF", badRow.LastError);
+        Assert.NotNull(badRow.ProcessedAt);
         Assert.NotNull(await Query(db => db.IndexOutbox.Where(o => o.DocumentId == good).Select(o => o.ProcessedAt).SingleAsync()));
     }
+
+    [Fact]
+    public async Task An_unreadable_version_does_not_stop_the_documents_other_versions()
+    {
+        var (_, versions) = await Seed("Two files",
+            ("empty.txt", Text("   "), IndexStatus.Pending),
+            ("good.md", Text("Second version"), IndexStatus.Pending));
+
+        await RunAsync();
+
+        Assert.Equal(IndexStatus.Failed, await Query(db => db.Versions.Where(v => v.Id == versions[0]).Select(v => v.IndexStatus).SingleAsync()));
+        Assert.Equal(IndexStatus.Indexed, await Query(db => db.Versions.Where(v => v.Id == versions[1]).Select(v => v.IndexStatus).SingleAsync()));
+    }
+
+    // UC-28: a passing failure (here the index) is tried again; the document waits.
+    [Fact]
+    public async Task A_service_failure_leaves_the_document_pending_with_the_error_for_another_try()
+    {
+        var (bad, badVersions) = await Seed("Unlucky", ("a.md", Text("Unlucky text"), IndexStatus.Pending));
+        var (_, goodVersions) = await Seed("Fine", ("b.md", Text("Fine text"), IndexStatus.Pending));
+        _index.FailFor.Add(badVersions[0]);
+
+        var pass = await PassAsync();
+
+        Assert.Equal([bad], pass.RetryLater);
+        Assert.Single(_index.Chunks[goodVersions[0]]);
+        var row = await Query(db => db.IndexOutbox.SingleAsync(o => o.DocumentId == bad));
+        Assert.Null(row.ProcessedAt);
+        Assert.Equal(1, row.Attempts);
+        Assert.Contains("index unavailable", row.LastError);
+        Assert.Equal(IndexStatus.Pending, await Query(db => db.Versions.Where(v => v.Id == badVersions[0]).Select(v => v.IndexStatus).SingleAsync()));
+        Assert.Equal(0, await Query(db => db.AuditEvents.CountAsync(a => a.DocumentId == bad)));
+
+        // Once the service is back, the next pass indexes it.
+        _index.FailFor.Clear();
+        Assert.Empty((await PassAsync()).RetryLater);
+        Assert.Single(_index.Chunks[badVersions[0]]);
+    }
+
+    [Fact]
+    public async Task After_the_last_attempt_the_waiting_versions_are_marked_failed_and_the_row_is_parked()
+    {
+        var (doc, versions) = await Seed("Never", ("a.md", Text("Text"), IndexStatus.Pending));
+        _index.FailFor.Add(versions[0]);
+
+        for (var i = 1; i < OutboxProcessor.MaxAttempts; i++)
+        {
+            Assert.Equal([doc], (await PassAsync()).RetryLater);
+        }
+        Assert.Empty((await PassAsync()).RetryLater);
+
+        var version = await Query(db => db.Versions.SingleAsync(v => v.Id == versions[0]));
+        Assert.Equal(IndexStatus.Failed, version.IndexStatus);
+        Assert.Equal(OutboxProcessor.GaveUpReason, version.IndexError);
+        var audit = await Query(db => db.AuditEvents.SingleAsync(a => a.DocumentId == doc));
+        Assert.Equal(SystemAudit.Actions.VersionIndexFailed, audit.Action);
+        Assert.Contains("\"permanent\":false", audit.Details);
+        Assert.DoesNotContain("index unavailable", version.IndexError);
+
+        var row = await Query(db => db.IndexOutbox.SingleAsync(o => o.DocumentId == doc));
+        Assert.Null(row.ProcessedAt);
+        Assert.Equal(OutboxProcessor.MaxAttempts, row.Attempts);
+        Assert.Equal(0, await RunAsync());
+    }
+
+    [Fact]
+    public async Task A_pass_leaves_out_documents_that_already_failed_in_the_same_run()
+    {
+        var (doc, versions) = await Seed("Skipped", ("a.md", Text("Text"), IndexStatus.Pending));
+
+        Assert.Equal(0, (await PassAsync(doc)).Handled);
+        Assert.False(_index.Chunks.ContainsKey(versions[0]));
+        Assert.Equal(0, await Query(db => db.IndexOutbox.Where(o => o.DocumentId == doc).Select(o => o.Attempts).SingleAsync()));
+    }
+
+    [Theory]
+    [InlineData(1, 30)]
+    [InlineData(2, 60)]
+    [InlineData(4, 120)]
+    [InlineData(9, 120)]
+    public void Redelivery_waits_longer_each_time_within_the_message_lock(int delivery, int seconds) =>
+        Assert.Equal(TimeSpan.FromSeconds(seconds), Worker.RetryDelay(delivery));
 
     [Fact]
     public async Task A_row_that_has_failed_too_often_is_left_alone()
@@ -203,10 +299,14 @@ public sealed class FakeChunkIndex : IChunkIndex
 {
     public Dictionary<Guid, IReadOnlyList<Chunk>> Chunks { get; } = [];
 
+    // Versions whose upload fails, as when the search service is unreachable.
+    public HashSet<Guid> FailFor { get; } = [];
+
     public Task EnsureIndexAsync(CancellationToken ct) => Task.CompletedTask;
 
     public Task ReplaceVersionAsync(Guid versionId, IReadOnlyList<Chunk> chunks, CancellationToken ct)
     {
+        if (FailFor.Contains(versionId)) throw new HttpRequestException("index unavailable");
         Chunks[versionId] = chunks;
         return Task.CompletedTask;
     }
