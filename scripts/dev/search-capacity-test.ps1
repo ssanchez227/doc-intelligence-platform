@@ -25,6 +25,9 @@ param(
     [int] $Chunks = 2000,
     [int] $ChunkChars = 1500,
     [string] $IndexName = 'capacity-test',
+    # M3 step 4 stores the vector copy (partial merges would drop an unstored vector);
+    # this measures the step 0 layout without it.
+    [switch] $UnstoredVectors,
     [switch] $Keep
 )
 
@@ -68,7 +71,7 @@ $index = @{
         @{ name = 'allowedGroups'; type = 'Collection(Edm.String)'; filterable = $true }
         @{ name = 'title'; type = 'Edm.String'; searchable = $true }
         @{ name = 'content'; type = 'Edm.String'; searchable = $true }
-        @{ name = 'contentVector'; type = 'Collection(Edm.Single)'; searchable = $true; retrievable = $false; stored = $false
+        @{ name = 'contentVector'; type = 'Collection(Edm.Single)'; searchable = $true; retrievable = $false; stored = (-not $UnstoredVectors.IsPresent)
            dimensions = $Dimensions; vectorSearchProfile = 'default' }
     )
     vectorSearch = @{

@@ -14,6 +14,8 @@ public static class SystemAudit
     {
         public const string VersionIndexed = "version.indexed";
         public const string VersionIndexFailed = "version.index_failed";
+        // The SQL metadata on indexed chunks rewritten (groups, status, retired).
+        public const string IndexRefreshed = "document.index_refreshed";
     }
 
     public static AuditEvent RecordSystem(this DocIntelDb db, string action, DateTimeOffset at,
