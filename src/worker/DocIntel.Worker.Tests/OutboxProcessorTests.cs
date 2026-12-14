@@ -12,7 +12,7 @@ namespace DocIntel.Worker.Tests;
 // M3 step 2: the worker turns pending outbox rows into chunks in the index, with a copy
 // of the document's groups and owner read from SQL. SQLite in memory, files in a temp
 // folder, and stand-ins for the embedding service and the search index.
-public sealed class OutboxProcessorTests : IDisposable
+public sealed partial class OutboxProcessorTests : IDisposable
 {
     private const string Owner = "oid-owner";
     private readonly SqliteConnection _connection = new("Data Source=:memory:");
@@ -309,5 +309,17 @@ public sealed class FakeChunkIndex : IChunkIndex
         if (FailFor.Contains(versionId)) throw new HttpRequestException("index unavailable");
         Chunks[versionId] = chunks;
         return Task.CompletedTask;
+    }
+
+    public int MetadataUpdates { get; private set; }
+
+    public Task<int> UpdateVersionMetadataAsync(Guid versionId, ChunkMetadata m, CancellationToken ct)
+    {
+        if (FailFor.Contains(versionId)) throw new HttpRequestException("index unavailable");
+        if (!Chunks.TryGetValue(versionId, out var chunks)) return Task.FromResult(0);
+        MetadataUpdates++;
+        // Like a merge: the metadata fields change, the text and vector stay.
+        Chunks[versionId] = chunks.Select(c => Chunk.Create(c.DocumentId, c.VersionId, m, c.ChunkIndex, c.Content, c.ContentVector)).ToList();
+        return Task.FromResult(chunks.Count);
     }
 }

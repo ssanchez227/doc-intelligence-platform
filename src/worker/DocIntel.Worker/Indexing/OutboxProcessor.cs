@@ -117,10 +117,7 @@ public sealed class OutboxProcessor(
             return;
         }
 
-        var allowed = doc.Groups.Select(g => g.GroupKey).Order()
-            .Append(ChunkFields.OwnerGroup(doc.OwnerOid))
-            .ToList();
-
+        var indexedNow = new HashSet<Guid>();
         foreach (var version in doc.Versions.Where(v => v.IndexStatus == IndexStatus.Pending).OrderBy(v => v.Major).ThenBy(v => v.Minor))
         {
             string text;
@@ -140,22 +137,10 @@ public sealed class OutboxProcessor(
                 continue;
             }
 
+            var metadata = ChunkMetadata.For(doc, version);
             var pieces = Chunker.Split(text);
             var vectors = await embedder.EmbedAsync(pieces, ct);
-            var chunks = pieces.Select((piece, i) => new Chunk(
-                Chunk.KeyFor(version.Id, i),
-                doc.Id,
-                version.Id,
-                version.Number,
-                version.Status.ToString(),
-                doc.IsRetired,
-                doc.CategoryId,
-                doc.Title,
-                doc.OwnerOid,
-                allowed,
-                i,
-                piece,
-                vectors[i])).ToList();
+            var chunks = pieces.Select((piece, i) => Chunk.Create(doc.Id, version.Id, metadata, i, piece, vectors[i])).ToList();
 
             await index.ReplaceVersionAsync(version.Id, chunks, ct);
 
@@ -166,9 +151,39 @@ public sealed class OutboxProcessor(
             db.RecordSystem(SystemAudit.Actions.VersionIndexed, now, doc.Id, version.Id,
                 new { version = version.Number, chunks = chunks.Count, characters = text.Length });
             await db.SaveChangesAsync(ct);
+            indexedNow.Add(version.Id);
 
             logger.LogInformation("Indexed document {DocumentId} version {Version}: {Chunks} chunks", doc.Id, version.Number, chunks.Count);
         }
+
+        await RefreshIndexedVersionsAsync(doc, indexedNow, ct);
+    }
+
+    // UC-15 and the M3 lifecycle: a permission change, a publish (the previous published
+    // version becomes Archived), a retire or an unretire changes what every chunk of the
+    // document's indexed versions must carry. The copy is rewritten from SQL as it is now,
+    // whatever the row's reason, so a missed or reordered row cannot leave it stale.
+    // Text and vectors are not touched, so no embedding call is needed.
+    private async Task RefreshIndexedVersionsAsync(Document doc, IReadOnlySet<Guid> indexedNow, CancellationToken ct)
+    {
+        var updated = new List<object>();
+        var chunks = 0;
+        foreach (var version in doc.Versions.Where(v => v.IndexStatus == IndexStatus.Indexed && !indexedNow.Contains(v.Id))
+                     .OrderBy(v => v.Major).ThenBy(v => v.Minor))
+        {
+            var metadata = ChunkMetadata.For(doc, version);
+            var count = await index.UpdateVersionMetadataAsync(version.Id, metadata, ct);
+            chunks += count;
+            updated.Add(new { version = version.Number, status = metadata.Status, chunks = count });
+        }
+        if (updated.Count == 0) return;
+
+        var current = ChunkMetadata.For(doc, doc.Versions.First());
+        db.RecordSystem(SystemAudit.Actions.IndexRefreshed, clock.GetUtcNow(), doc.Id, null,
+            new { versions = updated, allowedGroups = current.AllowedGroups, isRetired = doc.IsRetired });
+        await db.SaveChangesAsync(ct);
+        logger.LogInformation("Refreshed the index copy of document {DocumentId}: {Versions} versions, {Chunks} chunks",
+            doc.Id, updated.Count, chunks);
     }
 
     private async Task GiveUpAsync(Guid documentId, CancellationToken ct)

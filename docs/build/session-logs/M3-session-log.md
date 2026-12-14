@@ -1,6 +1,6 @@
 # M3 session log: Ingestion and search
 Date range: 2026-12-06 to
-Branch / PR: one branch and PR per step, as in M2: #75 (step 0, decisions and infrastructure), #76 (step 1, shared data library and index outbox), #77 (step 2, worker pipeline; it also carries the free-tier result commit, which missed #75's merge), #78 (step 3, failures)
+Branch / PR: one branch and PR per step, as in M2: #75 (step 0, decisions and infrastructure), #76 (step 1, shared data library and index outbox), #77 (step 2, worker pipeline; it also carries the free-tier result commit, which missed #75's merge), #78 (step 3, failures), #79 (step 4, permission and lifecycle changes reach the index)
 Tag: `m3`, set once the closing PR is merged
 Demo clip: none yet
 
@@ -15,7 +15,7 @@ Planned, from the brief:
 |---|---|---|---|
 | UC-20 | Search by keyword and metadata | Must | Not started |
 | UC-28 | Handle a file that cannot be processed | Should | Worker and API done (step 3); notice and Retry in the UI in step 6 |
-| UC-15 (index check) | Permission changes reach the search index, verified by a test | Must | Not started |
+| UC-15 (index check) | Permission changes reach the search index, verified by a test | Must | Done in the worker with a test (step 4); dev check in step 7 |
 
 - **Pipeline:** the upload API stores the file and queues a job; the worker extracts text, splits chunks, creates embeddings and writes each chunk to AI Search with its allowed groups.
 - **Failures (UC-28):** a failure marks the version failed with a reason, notifies the author, allows retry or replace, and never blocks other uploads.
@@ -66,6 +66,10 @@ Step 2 (CI: 31 worker tests, 141 API tests):
 Step 3 (CI):
 - `OutboxProcessorTests`: an unreadable file marks its version Failed with the reason and a permanent `version.index_failed` event, and its row is done, while another document indexes. An unreadable version doesn't stop the document's next version. A service failure leaves the document Pending with the error on its row for another try, and the next pass indexes it once the service is back. After the fifth failure the version is Failed with the general reason (the technical error kept out of it) and the row is parked. A run skips a document that already failed in it. The redelivery wait grows and stays within the message lock.
 - `IndexingFailureTests` (API): the history and library show the failed status and reason. Retry sets Pending, adds a `retry` row, wakes the worker and is audited with the earlier reason. Retry is refused for a version that hasn't failed (409), for a reader (403), on a retired document (409), and answers 404 to an outsider and for an unknown version. Failed uploads list only the caller's own, and drop out after a retry, a newer check-in or retirement.
+
+Step 4 (CI):
+- `IndexMatchesSqlTests` (worker): after each change, every chunk is checked against SQL (groups plus owner, status, retired, category, title, owner, version number; chunks only for indexed versions). A permission change reaches every chunk of every indexed version without new embeddings, and is audited. Groups removed come off and groups added go on, down to owner only. Publishing archives the previous published version's chunks. Retire and unretire reach the chunks. A mixed run of changes across three documents (one with a failed file) leaves the index matching SQL. A change made while the index is down reaches it on the next try. The version filter names the field bare.
+- Capacity with the stored vector copy, on the dev Free service (2026-12-14): 2,000 synthetic chunks used 15.6 MB of storage and 12.0 MB of vector index, about 8.2 KB a chunk, so about 6,400 fit. The test index was deleted.
 
 To be shown, from the done checklist:
 - [ ] A document uploaded in dev appears in search without a manual step

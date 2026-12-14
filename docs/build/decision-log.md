@@ -157,6 +157,12 @@ The subscription is a Free Trial with a spending limit: $200 of credit for 30 da
   - Retry: `POST /api/documents/{id}/versions/{versionId}/retry-indexing`, for contributors (as for a check-in) on a document that is not retired, and only for a Failed version (409 otherwise). It sets the version back to Pending, writes a `retry` outbox row and a `version.index_retried` audit event with the earlier reason, and wakes the worker. Replacing is an ordinary new check-in.
   - The author's notice (in-app, as decided): `GET /api/documents/failed-uploads` lists the caller's own check-ins that failed and are still the latest version of a document they can read that is not retired, so a retry or a newer check-in clears it. Versions in the history and the library summary carry their index status; the UI is step 6.
   - `IndexedAt` means when indexing last finished, either way, so it is also the failure time.
+- M3 step 4, permission and lifecycle changes reach the index (UC-15 index check) (2026-12-14):
+  - Whenever the worker handles a document's outbox rows, it also rewrites the SQL copy on every chunk of the document's versions indexed earlier: allowed groups, status, retired, category, title, owner, version number. It does this whatever the rows' reasons, from SQL as it is now, so a missed or reordered row can't leave the index stale. Text and vectors are untouched, so a permission change needs no embedding call and doesn't depend on Azure OpenAI being up.
+  - **The vector copy is now stored** (reverses step 2's `stored: false`). Microsoft's documentation says a partial merge on a document whose vector field isn't stored drops the vector silently. Re-embedding every version on each change was the other option; storing costs space instead. Measured on the dev Free service with `scripts/dev/search-capacity-test.ps1`: about 8.2 KB a chunk (4.5 KB before), so Free holds about 6,400 chunks, against the demo's ~3,000 (and the demo runs on Basic). `stored` can only be set when an index is created, so the dev `chunks` index (empty) is deleted once after this deploys and the worker recreates it.
+  - Each refresh writes one `document.index_refreshed` system audit event per document, with the versions, their status and chunk counts, the allowed groups and the retired flag.
+  - A bug from step 2 fixed: `SearchFilter.Create` quotes every interpolated value, including the field-name constant, so the lookup of a version's existing chunks matched nothing. The filter is now a plain string (a GUID needs no escaping), with a test.
+  - The evidence for UC-15's index check is a worker test that runs permission changes, publishes, retires and unretires across several documents and checks every chunk against SQL afterwards. It uses the stand-in index; the dev check with the real service is step 7.
 
 ## Open
 
@@ -187,3 +193,4 @@ The subscription is a Free Trial with a spending limit: $200 of credit for 30 da
 - 2026-12-07: M3 step 1 decisions logged (index status, outbox reasons and backfill, wake-up after commit, migration written by hand).
 - 2026-12-11: M3 step 2 decisions logged (PdfPig, chunk size, allowed groups with the owner, stale chunks, worker failures).
 - 2026-12-12: M3 step 3 decisions logged (two kinds of failure, five attempts then parked, dead-letter after five deliveries, retry endpoint, failed uploads).
+- 2026-12-14: M3 step 4 decisions logged (metadata refresh on every pass, stored vector copy, refresh audit event, filter fix).
