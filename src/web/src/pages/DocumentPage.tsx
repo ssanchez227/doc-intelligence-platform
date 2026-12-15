@@ -37,6 +37,20 @@ export default function DocumentPage() {
     queryKey: ['history', id],
     queryFn: () => json<Version[]>(api, `/api/documents/${id}/versions`),
     enabled: detail.isSuccess,
+    // While a version is being indexed, look again now and then (M3).
+    refetchInterval: (query) => (query.state.data?.some((v) => v.index.status === 'Pending') ? 5000 : false),
+  })
+
+  // UC-28: put a version that could not be indexed back in the queue.
+  const retry = useMutation({
+    mutationFn: (v: Version) => api(`/api/documents/${id}/versions/${v.id}/retry-indexing`, { method: 'POST' }),
+    onSuccess: (_response, v) => setMessage({ kind: 'info', text: `Version ${v.number} will be indexed again.` }),
+    onError: (error) => setMessage({ kind: 'error', text: error.message }),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ['history', id] })
+      void queryClient.invalidateQueries({ queryKey: ['failed-uploads'] })
+      void queryClient.invalidateQueries({ queryKey: ['documents'] })
+    },
   })
   // The owner and administrators get everyone's; anyone else gets only their own.
   const reading = useQuery({
@@ -229,6 +243,17 @@ export default function DocumentPage() {
                       )}
                       {v.pdf.status === 'Pending' && <span className="hint">PDF being made</span>}
                       {v.pdf.status === 'Failed' && <span className="hint" title={v.pdf.error ?? undefined}>No PDF: {v.pdf.error}</span>}
+                      {v.index.status === 'Pending' && <span className="hint">Being made searchable</span>}
+                      {v.index.status === 'Failed' && (
+                        <>
+                          <span className="hint error-text">Not searchable: {v.index.error}</span>
+                          {doc.canEdit && (
+                            <button className="link" disabled={retry.isPending} onClick={() => retry.mutate(v)}>
+                              Retry
+                            </button>
+                          )}
+                        </>
+                      )}
                       {doc.canEdit && v.id !== doc.latestVersion?.id && (
                         <button
                           className="link"

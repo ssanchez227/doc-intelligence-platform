@@ -15,6 +15,7 @@ const version = (number: string, status: Version['status'], extra: Partial<Versi
   comment: null,
   sourceNumber: null,
   pdf: { status: 'None', error: null },
+  index: { status: 'Indexed', error: null },
   ...extra,
 })
 
@@ -65,6 +66,7 @@ describe('Library', () => {
         updatedAt: '2026-11-27T10:00:00Z',
         checkoutCount: 2,
         readingByMe: false,
+        latestIndexStatus: 'Indexed',
       },
     ]
     fakeApi(me(), route('GET', '/api/documents?retired=false', () => json(docs)))
@@ -453,6 +455,7 @@ describe('Reading checkout (UC-17, UC-19)', () => {
       updatedAt: '2026-11-27T10:00:00Z',
       checkoutCount: 0,
       readingByMe: true,
+      latestIndexStatus: 'Indexed',
     }
     fakeApi(
       me(['readers'], 'Test Reader'),

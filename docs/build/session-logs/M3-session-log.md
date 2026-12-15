@@ -1,6 +1,6 @@
 # M3 session log: Ingestion and search
 Date range: 2026-12-06 to
-Branch / PR: one branch and PR per step, as in M2: #75 (step 0, decisions and infrastructure), #76 (step 1, shared data library and index outbox), #77 (step 2, worker pipeline; it also carries the free-tier result commit, which missed #75's merge), #78 (step 3, failures), #79 (step 4, permission and lifecycle changes reach the index), #80 (step 5, search API)
+Branch / PR: one branch and PR per step, as in M2: #75 (step 0, decisions and infrastructure), #76 (step 1, shared data library and index outbox), #77 (step 2, worker pipeline; it also carries the free-tier result commit, which missed #75's merge), #78 (step 3, failures), #79 (step 4, permission and lifecycle changes reach the index), #80 (step 5, search API), #81 (step 6, library search UI)
 Tag: `m3`, set once the closing PR is merged
 Demo clip: none yet
 
@@ -13,8 +13,8 @@ Planned, from the brief:
 
 | ID | Scenario | Priority | Status |
 |---|---|---|---|
-| UC-20 | Search by keyword and metadata | Must | API done with leak tests (step 5); search UI in step 6 |
-| UC-28 | Handle a file that cannot be processed | Should | Worker and API done (step 3); notice and Retry in the UI in step 6 |
+| UC-20 | Search by keyword and metadata | Must | API with leak tests (step 5) and library search UI (step 6); dev check in step 7 |
+| UC-28 | Handle a file that cannot be processed | Should | Worker and API (step 3), notice and Retry in the UI (step 6); dev check in step 7 |
 | UC-15 (index check) | Permission changes reach the search index, verified by a test | Must | Done in the worker with a test (step 4); dev check in step 7 |
 
 - **Pipeline:** the upload API stores the file and queues a job; the worker extracts text, splits chunks, creates embeddings and writes each chunk to AI Search with its allowed groups.
@@ -78,6 +78,11 @@ Step 5 (CI):
 - The index lagging SQL: a permission removed, a document retired, a version no longer published, each hidden before the index catches up, with the dropped hit counted in the audit event.
 - An index that ignores the filter: the SQL re-check alone still returns exactly the right documents.
 - Filters: category; status Archived and version numbers (1.0 Archived, 2.0 Published, 1.1 Draft for a contributor); bad status or version refused (400); text over 200 characters refused. Results carry SQL values and a snippet marking the match; every search is audited; no sign-in gives 401; no search service gives 503.
+
+Step 6 (Vitest, run locally and in CI: 35 web tests; lint and build pass):
+- `search.test.tsx`: the form sends the words and every filter in the address; results link to the document with the version and state, and the match is marked; a `<script>` in a snippet is shown as text, not run. Readers get no drafts filter, contributors do. No results says so, and clearing the search brings back the library and empties the form. A 503 says search is not available; an API refusal of a bad filter is shown.
+- UC-28: the notice lists the author's failed upload with its reason and link, and Retry calls the endpoint and clears it. The library marks a document whose latest version is not searchable. On the document page the reason shows against the version, and Retry queues it again ("Being made searchable").
+- Not seen in a browser yet: the pages need an Entra sign-in, so the look is checked with a signed-in user on dev in step 7.
 
 To be shown, from the done checklist:
 - [ ] A document uploaded in dev appears in search without a manual step

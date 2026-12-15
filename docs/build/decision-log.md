@@ -172,6 +172,12 @@ The subscription is a Free Trial with a spending limit: $200 of credit for 30 da
   - Every search writes a `search.performed` audit event with the query text, filters, result count, the documents returned, the index hits and how many the re-check dropped. Query text is kept because it's part of what the caller did; the audit log is not shown to other users.
   - Without `Search:Endpoint` (a local run without Azure) the endpoint answers 503. Search text is limited to 200 characters; the version filter must look like `1.0`.
   - The tests use a stand-in index built from SQL the way the worker builds the real one. The rule for allowed groups now lives in the shared library (`ChunkFields.AllowedGroupsFor`), used by the worker and by the tests.
+- M3 step 6, library search and failure notices in the web app (2026-12-14):
+  - The search sits above the library: words, category, state and version. The search is kept in the address (`?q=&category=&status=&version=`), so it can be reloaded, shared and reached with Back; clearing it returns to the document list.
+  - Readers aren't offered a "drafts only" state (the API would return nothing anyway); contributors and administrators are.
+  - Results show the title, category, version and state, and the snippet with the matched words marked. Snippet parts are rendered as React text, never as HTML, so markup in a document is shown, not run (tested with a `<script>` in a snippet).
+  - The count shown is the API's (after the SQL re-check), with the note that only documents the user may read are searched. A 503 says search is not available.
+  - UC-28 in the UI: a notice at the top of the library lists the user's own uploads that could not be made searchable, with the reason, a link and Retry. The library marks a document whose latest version failed ("Not searchable") or is still pending ("Indexing"). The document's versions show "Being made searchable" or "Not searchable: reason" with Retry for contributors, and the list looks again every 5 seconds while a version is pending.
 
 ## Open
 
@@ -204,3 +210,4 @@ The subscription is a Free Trial with a spending limit: $200 of credit for 30 da
 - 2026-12-12: M3 step 3 decisions logged (two kinds of failure, five attempts then parked, dead-letter after five deliveries, retry endpoint, failed uploads).
 - 2026-12-14: M3 step 4 decisions logged (metadata refresh on every pass, stored vector copy, refresh audit event, filter fix).
 - 2026-12-14: M3 step 5 decisions logged (search endpoint, index filter then SQL re-check, count after re-check, default states, text snippets, search audit).
+- 2026-12-14: M3 step 6 decisions logged (search in the address, no drafts filter for readers, text snippets, failure notice and Retry).
