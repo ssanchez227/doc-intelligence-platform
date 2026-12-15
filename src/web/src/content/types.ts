@@ -2,6 +2,9 @@
 
 export type Pdf = { status: 'None' | 'Pending' | 'Done' | 'Failed'; error: string | null }
 
+// M3: whether the version is in the search index, and why not (UC-28).
+export type IndexState = { status: 'Pending' | 'Indexed' | 'Failed'; error: string | null }
+
 export type Version = {
   id: string
   number: string
@@ -14,6 +17,7 @@ export type Version = {
   comment: string | null
   sourceNumber: string | null
   pdf: Pdf
+  index: IndexState
 }
 
 export type Checkout = { userName: string; takenAt: string; baseVersionNumber: string; isMine: boolean }
@@ -71,8 +75,35 @@ export type DocumentSummary = {
   updatedAt: string
   checkoutCount: number
   readingByMe: boolean
+  latestIndexStatus: IndexState['status'] | null
 }
 
 // Accepted formats (FileRules.cs); the API checks again.
 export const acceptedExtensions = ['.pdf', '.txt', '.md', '.csv', '.html', '.xml', '.json', '.odt', '.ods', '.odp', '.odg']
 export const maxFileBytes = 25 * 1024 * 1024
+
+// UC-28: the caller's own check-ins that could not be indexed (DocumentService.FailedUploadsAsync).
+export type FailedUpload = {
+  documentId: string
+  title: string
+  versionId: string
+  versionNumber: string
+  fileName: string
+  reason: string
+  failedAt: string | null
+}
+
+// UC-20 (Search/SearchService.cs). Snippets are text parts; match marks the words found.
+export type SnippetPart = { text: string; match: boolean }
+
+export type SearchResult = {
+  documentId: string
+  title: string
+  category: string
+  versionId: string
+  versionNumber: string
+  status: Version['status']
+  snippet: SnippetPart[]
+}
+
+export type SearchResponse = { query: string; count: number; results: SearchResult[] }

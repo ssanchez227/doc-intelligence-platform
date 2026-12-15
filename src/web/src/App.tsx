@@ -53,6 +53,7 @@ function SignedIn() {
   if (me.isError) return <p role="alert" className="welcome">The API refused the request.</p>
 
   const isContributor = me.data.groupKeys.includes('contributors')
+  const canSeeDrafts = isContributor || me.data.groupKeys.includes('administrators')
 
   return (
     <div className="app">
@@ -75,7 +76,7 @@ function SignedIn() {
         </nav>
         <main className="main">
           <Routes>
-            <Route path="/" element={<LibraryPage />} />
+            <Route path="/" element={<LibraryPage canSeeDrafts={canSeeDrafts} />} />
             <Route path="/upload" element={<UploadPage />} />
             <Route path="/documents/:id" element={<DocumentPage />} />
             <Route path="*" element={<p>Page not found.</p>} />
