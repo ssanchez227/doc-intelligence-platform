@@ -6,6 +6,7 @@ using DocIntel.Api.Content;
 using DocIntel.Api.Content.Pdf;
 using DocIntel.Api.Data;
 using DocIntel.Api.Indexing;
+using DocIntel.Api.Search;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 
@@ -67,6 +68,8 @@ builder.Services.AddScoped(sp =>
 });
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<DocumentService>();
+// M3: search (UC-20) against AI Search when Search:Endpoint is set; 503 otherwise.
+builder.Services.AddSearch(builder.Configuration);
 builder.Services.AddSingleton(new ContentFeatures(builder.Configuration.GetValue<bool>("Features:DevPublish")));
 builder.Services.AddSingleton<PdfQueue>();
 builder.Services.AddSingleton<PdfConverter>();
@@ -99,6 +102,7 @@ app.MapGet("/api/categories", async (DocIntelDb db, CancellationToken ct) =>
    .RequireAuthorization();
 
 app.MapDocumentEndpoints();
+app.MapSearchEndpoints();
 
 app.Run();
 

@@ -26,4 +26,9 @@ public static class ChunkFields
     public const string ContentVector = "contentVector";
 
     public static string OwnerGroup(string ownerOid) => $"user:{ownerOid}";
+
+    // What a chunk lists in AllowedGroups: the group keys in ordinal order, then the owner.
+    // The worker writes this; the API tests build their stand-in index the same way.
+    public static List<string> AllowedGroupsFor(IEnumerable<string> groupKeys, string ownerOid) =>
+        groupKeys.Order(StringComparer.Ordinal).Append(OwnerGroup(ownerOid)).ToList();
 }

@@ -665,7 +665,7 @@ public sealed class DocumentService(DocIntelDb db, IFileStore files, TimeProvide
     // The owner and administrators can always read a document. Others need one of
     // its groups, and readers (who see no drafts) need a published version: a
     // document they could not open any version of does not exist for them.
-    private static bool CanReadDocument(CurrentUser user, Document doc) =>
+    internal static bool CanReadDocument(CurrentUser user, Document doc) =>
         doc.OwnerOid == user.Oid
         || user.IsAdministrator
         || (user.CanRead(doc.Groups.Select(g => g.GroupKey)) && (doc.PublishedVersionId is not null || user.IsContributor));

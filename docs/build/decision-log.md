@@ -163,6 +163,15 @@ The subscription is a Free Trial with a spending limit: $200 of credit for 30 da
   - Each refresh writes one `document.index_refreshed` system audit event per document, with the versions, their status and chunk counts, the allowed groups and the retired flag.
   - A bug from step 2 fixed: `SearchFilter.Create` quotes every interpolated value, including the field-name constant, so the lookup of a version's existing chunks matched nothing. The filter is now a plain string (a GUID needs no escaping), with a test.
   - The evidence for UC-15's index check is a worker test that runs permission changes, publishes, retires and unretires across several documents and checks every chunk against SQL afterwards. It uses the stand-in index; the dev check with the real service is step 7.
+- M3 step 5, search (UC-20) (2026-12-14):
+  - `GET /api/search?q=&category=&status=&version=`, signed-in users. One result per document: its best-matching chunk, with that version's number and state, and a snippet.
+  - Two checks in order. The index filter: never retired; the caller's group keys or `user:{oid}` in `allowedGroups` (administrators unfiltered); only the states the caller may see. Then the SQL re-check of every hit, as SQL is now: the document exists, isn't retired, and the caller may read it (the same rule as the document endpoints); the version belongs to it, is visible to the caller, and is in a requested state and number. Title, number and state in the results come from SQL, not the index copy.
+  - The result count is the number of results after the re-check, so it can't reveal a restricted document (UC-20). Hits the re-check drops are logged as a warning and counted in the audit event; they show the index lagging SQL.
+  - States: by default Published, plus Draft for contributors and administrators (drafts hidden from readers, ready for UC-26). Archived only when asked for. A reader asking for drafts gets an empty result, without the index being queried, rather than an error.
+  - Snippets are returned as text parts with a match flag, not HTML, so nothing from a document is ever rendered as markup.
+  - Every search writes a `search.performed` audit event with the query text, filters, result count, the documents returned, the index hits and how many the re-check dropped. Query text is kept because it's part of what the caller did; the audit log is not shown to other users.
+  - Without `Search:Endpoint` (a local run without Azure) the endpoint answers 503. Search text is limited to 200 characters; the version filter must look like `1.0`.
+  - The tests use a stand-in index built from SQL the way the worker builds the real one. The rule for allowed groups now lives in the shared library (`ChunkFields.AllowedGroupsFor`), used by the worker and by the tests.
 
 ## Open
 
@@ -194,3 +203,4 @@ The subscription is a Free Trial with a spending limit: $200 of credit for 30 da
 - 2026-12-11: M3 step 2 decisions logged (PdfPig, chunk size, allowed groups with the owner, stale chunks, worker failures).
 - 2026-12-12: M3 step 3 decisions logged (two kinds of failure, five attempts then parked, dead-letter after five deliveries, retry endpoint, failed uploads).
 - 2026-12-14: M3 step 4 decisions logged (metadata refresh on every pass, stored vector copy, refresh audit event, filter fix).
+- 2026-12-14: M3 step 5 decisions logged (search endpoint, index filter then SQL re-check, count after re-check, default states, text snippets, search audit).

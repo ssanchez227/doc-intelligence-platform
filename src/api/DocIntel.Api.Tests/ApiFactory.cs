@@ -4,6 +4,7 @@ using System.Text.Encodings.Web;
 using System.Collections.Concurrent;
 using DocIntel.Api.Data;
 using DocIntel.Api.Indexing;
+using DocIntel.Api.Search;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -55,6 +56,12 @@ public class ApiFactory : WebApplicationFactory<Program>
     // Stands in for Service Bus: records each wake-up the API sends (M3).
     public RecordingIndexWakeUp WakeUps { get; } = new();
 
+    // Stands in for AI Search (M3). Tests fill it from SQL with IndexFromSqlAsync.
+    public FakeChunkSearch Search { get; } = new();
+
+    // Off in a subclass to run the API as it runs without Search:Endpoint.
+    protected virtual bool UseFakeSearch => true;
+
     // The dev-only publish endpoint (on in tests unless a subclass turns it off).
     protected virtual bool DevPublish => true;
 
@@ -83,6 +90,7 @@ public class ApiFactory : WebApplicationFactory<Program>
                 })
                 .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { });
             services.AddSingleton<IIndexWakeUp>(WakeUps);
+            if (UseFakeSearch) services.AddSingleton<IChunkSearch>(Search);
         });
     }
 

@@ -1,6 +1,6 @@
 # M3 session log: Ingestion and search
 Date range: 2026-12-06 to
-Branch / PR: one branch and PR per step, as in M2: #75 (step 0, decisions and infrastructure), #76 (step 1, shared data library and index outbox), #77 (step 2, worker pipeline; it also carries the free-tier result commit, which missed #75's merge), #78 (step 3, failures), #79 (step 4, permission and lifecycle changes reach the index)
+Branch / PR: one branch and PR per step, as in M2: #75 (step 0, decisions and infrastructure), #76 (step 1, shared data library and index outbox), #77 (step 2, worker pipeline; it also carries the free-tier result commit, which missed #75's merge), #78 (step 3, failures), #79 (step 4, permission and lifecycle changes reach the index), #80 (step 5, search API)
 Tag: `m3`, set once the closing PR is merged
 Demo clip: none yet
 
@@ -13,7 +13,7 @@ Planned, from the brief:
 
 | ID | Scenario | Priority | Status |
 |---|---|---|---|
-| UC-20 | Search by keyword and metadata | Must | Not started |
+| UC-20 | Search by keyword and metadata | Must | API done with leak tests (step 5); search UI in step 6 |
 | UC-28 | Handle a file that cannot be processed | Should | Worker and API done (step 3); notice and Retry in the UI in step 6 |
 | UC-15 (index check) | Permission changes reach the search index, verified by a test | Must | Done in the worker with a test (step 4); dev check in step 7 |
 
@@ -70,6 +70,14 @@ Step 3 (CI):
 Step 4 (CI):
 - `IndexMatchesSqlTests` (worker): after each change, every chunk is checked against SQL (groups plus owner, status, retired, category, title, owner, version number; chunks only for indexed versions). A permission change reaches every chunk of every indexed version without new embeddings, and is audited. Groups removed come off and groups added go on, down to owner only. Publishing archives the previous published version's chunks. Retire and unretire reach the chunks. A mixed run of changes across three documents (one with a failed file) leaves the index matching SQL. A change made while the index is down reaches it on the next try. The version filter names the field bare.
 - Capacity with the stored vector copy, on the dev Free service (2026-12-14): 2,000 synthetic chunks used 15.6 MB of storage and 12.0 MB of vector index, about 8.2 KB a chunk, so about 6,400 fit. The test index was deleted.
+- On dev after #79 (2026-12-14): the empty `chunks` index (old layout) was deleted, and the worker recreated it within about 30 seconds of a restart, with the vector copy stored, hidden, 512 dimensions. The worker's startup sweep ran its database query without the earlier login error, so its database user works.
+
+Step 5 (CI):
+- `SearchTests` (API, with a stand-in index filled from SQL as the worker fills it). Six documents across Finance, HR and General: published, draft only, retired, and published with a newer draft. Each caller finds exactly what they may see: a finance member only the finance document, an HR member only the HR one, a reader the two published General documents, a second contributor those plus the draft, an administrator and the owner everything but the retired one, an outsider nothing with a count of 0. The count always equals the results.
+- Readers never get a draft: the index filter asks only for Published, and asking for drafts returns nothing without querying the index. One result per document even when several versions match.
+- The index lagging SQL: a permission removed, a document retired, a version no longer published, each hidden before the index catches up, with the dropped hit counted in the audit event.
+- An index that ignores the filter: the SQL re-check alone still returns exactly the right documents.
+- Filters: category; status Archived and version numbers (1.0 Archived, 2.0 Published, 1.1 Draft for a contributor); bad status or version refused (400); text over 200 characters refused. Results carry SQL values and a snippet marking the match; every search is audited; no sign-in gives 401; no search service gives 503.
 
 To be shown, from the done checklist:
 - [ ] A document uploaded in dev appears in search without a manual step

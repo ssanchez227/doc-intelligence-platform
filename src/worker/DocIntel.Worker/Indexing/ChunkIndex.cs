@@ -56,9 +56,7 @@ public sealed record ChunkMetadata(
         doc.CategoryId,
         doc.Title,
         doc.OwnerOid,
-        doc.Groups.Select(g => g.GroupKey).Order(StringComparer.Ordinal)
-            .Append(ChunkFields.OwnerGroup(doc.OwnerOid))
-            .ToList());
+        ChunkFields.AllowedGroupsFor(doc.Groups.Select(g => g.GroupKey), doc.OwnerOid));
 }
 
 public interface IChunkIndex

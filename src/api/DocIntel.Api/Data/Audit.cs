@@ -28,6 +28,7 @@ public static class Audit
         public const string ReadingCheckedOut = "reading.checked_out";
         public const string ReadingReturned = "reading.returned";
         public const string IndexRetried = "version.index_retried";
+        public const string SearchPerformed = "search.performed";
     }
 
     public static readonly CurrentUser System = new("system", "System", new HashSet<string>());
